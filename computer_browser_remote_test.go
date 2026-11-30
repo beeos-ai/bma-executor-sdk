@@ -34,7 +34,7 @@ func TestACPAgentRemoteBrowserContract(t *testing.T) {
 	}
 	model := newScriptedToolModel(t)
 	model.name = ToolNameComputerAction
-	model.args = `{"action":"browser","description":"观察任务标签","browser":{"method":"observe","target_id":"remote-target","tab_id":"remote-tab","include_screenshot":true}}`
+	model.args = `{"action":"browser","description":"Inspect the task tab","browser":{"method":"observe","target_id":"remote-target","tab_id":"remote-tab","include_screenshot":true}}`
 	var mu sync.Mutex
 	var got map[string]any
 	var authorization string

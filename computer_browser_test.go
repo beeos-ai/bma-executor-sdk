@@ -195,7 +195,7 @@ func TestACPAgentBrowserHostTool(t *testing.T) {
 	command := dshAcpCommand(t)
 	model := newScriptedToolModel(t)
 	model.name = ToolNameComputerAction
-	model.args = `{"action":"browser","description":"选择周六场次","browser":{"method":"click","target_id":"task-target","tab_id":"task-tab","ref":"p1:2"}}`
+	model.args = `{"action":"browser","description":"Select the Saturday session","browser":{"method":"click","target_id":"task-target","tab_id":"task-tab","ref":"p1:2"}}`
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	computer := &browserComputer{}
@@ -205,7 +205,7 @@ func TestACPAgentBrowserHostTool(t *testing.T) {
 	}
 	t.Cleanup(core.Close)
 	f := startACPFixture(t, ctx, ACPAgentOptions{Command: command, Core: core, Upstream: ACPModelUpstream{BaseURL: model.server.URL + "/v1", Model: "scripted"}})
-	f.start(t, ctx, "sesn_browser", "turn_1", "选择周六场次")
+	f.start(t, ctx, "sesn_browser", "turn_1", "Select the Saturday session")
 	assertIdle(t, f.platform.waitIdle(t, "turn_1"), TurnOutcomeCompleted)
 	computer.mu.Lock()
 	defer computer.mu.Unlock()
