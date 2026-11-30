@@ -427,6 +427,10 @@
         },
         "egress": {
           "$ref": "executor.json#/$defs/EgressCapability"
+        },
+        "browser_use": {
+          "type": "boolean",
+          "description": "Typed browser operations in computer_action with action browser and ComputerBrowserRequest. Requires computer_use. Absent or false means this executor only offers native computer operations."
         }
       },
       "required": [],

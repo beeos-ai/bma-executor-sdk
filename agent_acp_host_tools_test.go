@@ -45,12 +45,13 @@ func (c *fakeComputer) Action(_ context.Context, req ComputerActionRequest) ([]C
 // name(args) and the next with "done: <tool result>"; it records each
 // request's tool names and whether it carried an image.
 type scriptedToolModel struct {
-	mu     sync.Mutex
-	name   string
-	args   string
-	tools  [][]string
-	images int
-	server *httptest.Server
+	mu      sync.Mutex
+	name    string
+	args    string
+	tools   [][]string
+	images  int
+	schemas map[string]json.RawMessage
+	server  *httptest.Server
 }
 
 func newScriptedToolModel(t *testing.T) *scriptedToolModel {
@@ -63,7 +64,8 @@ func newScriptedToolModel(t *testing.T) *scriptedToolModel {
 			} `json:"messages"`
 			Tools []struct {
 				Function struct {
-					Name string `json:"name"`
+					Name       string          `json:"name"`
+					Parameters json.RawMessage `json:"parameters"`
 				} `json:"function"`
 			} `json:"tools"`
 		}
@@ -79,6 +81,12 @@ func newScriptedToolModel(t *testing.T) *scriptedToolModel {
 		}
 		m.mu.Lock()
 		m.tools = append(m.tools, names)
+		if m.schemas == nil {
+			m.schemas = map[string]json.RawMessage{}
+		}
+		for _, tool := range body.Tools {
+			m.schemas[tool.Function.Name] = append([]byte(nil), tool.Function.Parameters...)
+		}
 		m.images += images
 		name, args := m.name, m.args
 		m.mu.Unlock()

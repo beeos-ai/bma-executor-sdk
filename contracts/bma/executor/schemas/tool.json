@@ -850,6 +850,98 @@
         "replayed"
       ],
       "additionalProperties": true
+    },
+    "ComputerBrowserRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method"
+      ],
+      "description": "Typed page operations scoped to the host-owned lifecycle session. Prepare launches an isolated temporary Chromium profile. Bind uses the prepared pid and optionally one exact native window. Scripts, arbitrary CDP, user profile attachment and file uploads/downloads are unavailable.",
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": [
+            "prepare",
+            "bind",
+            "observe",
+            "navigate",
+            "click",
+            "type",
+            "select",
+            "pointer"
+          ]
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The prepared_pid returned by prepare, for bind only."
+        },
+        "window_id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Optional native window of prepared pid. Omit only to bind its sole native window."
+        },
+        "target_id": {
+          "type": "string",
+          "description": "Opaque target from bind."
+        },
+        "tab_id": {
+          "type": "string",
+          "description": "Opaque tab from bind."
+        },
+        "ref": {
+          "type": "string",
+          "description": "Current semantic page ref. New snapshots, navigation and reconnect invalidate old refs."
+        },
+        "url": {
+          "type": "string",
+          "description": "HTTP or HTTPS URL for navigate."
+        },
+        "text": {
+          "type": "string",
+          "description": "Text for type."
+        },
+        "label": {
+          "type": "string",
+          "description": "Exact option label for select; use exactly one of label and value."
+        },
+        "value": {
+          "type": "string",
+          "description": "Exact option value for select; use exactly one of label and value."
+        },
+        "pointer_action": {
+          "type": "string",
+          "enum": [
+            "hover",
+            "right_click",
+            "double_click",
+            "scroll",
+            "drag"
+          ]
+        },
+        "destination_ref": {
+          "type": "string",
+          "description": "Current drag destination ref."
+        },
+        "query": {
+          "type": "string",
+          "description": "Narrow observation to matching semantic text or controls."
+        },
+        "replace": {
+          "type": "boolean"
+        },
+        "delta_x": {
+          "type": "number"
+        },
+        "delta_y": {
+          "type": "number"
+        },
+        "include_screenshot": {
+          "type": "boolean",
+          "description": "Include exact tab viewport on observe, subject to host authorization."
+        }
+      }
     }
   }
 }

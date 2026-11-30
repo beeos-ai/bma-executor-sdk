@@ -107,6 +107,11 @@ type CoreOptions struct {
 	// capabilities.computer_use (for example NewCuaDriver). Nil leaves
 	// computer use off: the harness then sends no computer_* tool.
 	ComputerUse ComputerUseBackend
+	// AdvertiseBrowserUse opts in to the platform's typed browser_use
+	// capability after the platform understands that contract. Local brain
+	// tools use the backend's BrowserAvailable independently. Keep false
+	// while connecting to a platform with the older registration schema.
+	AdvertiseBrowserUse bool
 	// ComputerVision tells whether the model that reads a session's
 	// computer use results takes images. When it answers
 	// ComputerVisionTextOnly, an observation's screenshot is still taken
@@ -485,6 +490,7 @@ func (c *Core) Capabilities() Capabilities {
 		MCP:   &MCPCapability{Stdio: true, SecretEnv: true, MaxServers: c.opts.MaxMCPServersPerSession},
 	}
 	capabilities.ComputerUse = c.opts.ComputerUse != nil
+	capabilities.BrowserUse = c.opts.AdvertiseBrowserUse && browserAvailable(c.opts.ComputerUse)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, capability := range c.capabilities {

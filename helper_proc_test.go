@@ -178,6 +178,11 @@ func runFakeCua() {
 	case "get_desktop_state":
 		writePNG()
 		result = map[string]any{"screenshot_width": 1024, "screenshot_height": 768}
+	case "get_browser_state":
+		if input["include_screenshot"] == true {
+			writePNG()
+		}
+		result = map[string]any{"target_id": "target-task", "binding_quality": "exact", "tabs": []any{map[string]any{"tab_id": "tab-task"}}, "snapshot": map[string]any{"outline": "test task page", "refs": []any{}}}
 	case "get_window_state":
 		// The bundled macOS 0.34.0 driver returns tree_markdown by default,
 		// but rejects the newer tree_format input field.
@@ -196,6 +201,8 @@ func runFakeCua() {
 		writePNG()
 		result = map[string]any{"screenshot_width": 754, "screenshot_height": 512,
 			"tree_markdown": "- Window \"Untitled - Notepad\"\n  - [0] Edit \"Text Editor\""}
+	case "browser_prepare":
+		result = map[string]any{"prepared": true, "prepared_pid": 1208}
 	case "list_windows":
 		result = map[string]any{"windows": []any{
 			map[string]any{"app_name": "notepad.exe", "pid": 1208, "window_id": 983170, "title": "Untitled - Notepad",
