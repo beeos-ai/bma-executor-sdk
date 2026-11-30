@@ -136,7 +136,8 @@ var acpComputerObserve = BrainTool{
 
 var acpComputerAction = BrainTool{
 	Name: ToolNameComputerAction,
-	Description: "Use this computer's mouse and keyboard: click (button right for a context menu, click_count 2 or 3), type, key, scroll, drag, " +
+	Description: browserActionDescription +
+		"Use this computer's mouse and keyboard: click (button right for a context menu, click_count 2 or 3), type, key, scroll, drag, " +
 		"mouse_move (hover), hold_key or wait; batch with actions runs several steps in one call, in order, stops at the first failure and ends with a screenshot; open_app opens an app by name or bundle id, " +
 		"brings it to the front and returns its pid and the windows you can use; menu runs an item of an app's menu bar by its labels " +
 		`(menu_path, for example ["Window", "Weixin"] to show a window) with the pid and window_id of one of its windows; ` +
@@ -157,7 +158,8 @@ var acpComputerAction = BrainTool{
 		"- Open apps with open_app; do not use bash, osascript or open to find, start or control apps.",
 	Parameters: acpObject([]string{"action", "description"}, map[string]any{
 		"description": computerStepDescription,
-		"action":      map[string]any{"type": "string", "enum": append(slices.Clone(acpComputerActions), ComputerActionBatch)},
+		"browser":     browserInputSchema(),
+		"action":      map[string]any{"type": "string", "enum": append(slices.Clone(acpComputerActions), ComputerActionBrowser, ComputerActionBatch)},
 		"actions":     computerSteps,
 		"duration":    computerDuration,
 		"app":         map[string]any{"type": "string", "description": `App to open with open_app: its name such as "TextEdit", or its bundle id such as "com.apple.TextEdit".`},
@@ -208,7 +210,7 @@ func (a *BrainHost) turnTools(config AgentTurnConfig, remote bool) ([]BrainTool,
 				Permission: cmp.Or(h.Permission, "ask")})
 		}
 		if !remote && a.opts.Core.opts.ComputerUse != nil {
-			tools = append(tools, acpComputerObserve, acpComputerAction)
+			tools = append(tools, acpComputerObserve, localComputerAction(a.opts.Core.opts.ComputerUse))
 		}
 	}
 	if len(config.CustomTools) > 0 && !a.caps.CustomTools {

@@ -122,6 +122,8 @@ type DesktopControlGate struct {
 func NewDesktopControlGate(backend ComputerUseBackend, native NativeDesktopInput) *DesktopControlGate {
 	return &DesktopControlGate{backend: backend, native: native, input: make(chan struct{}, 1), state: "agent", observed: map[string]uint64{}}
 }
+
+func (g *DesktopControlGate) BrowserAvailable() bool { return browserAvailable(g.backend) }
 func (g *DesktopControlGate) lock(ctx context.Context) error {
 	select {
 	case g.input <- struct{}{}:
@@ -414,6 +416,7 @@ func (g *DesktopControlGate) Observe(ctx context.Context, r ComputerObserveReque
 	return blocks, nil
 }
 func (g *DesktopControlGate) Action(ctx context.Context, r ComputerActionRequest) ([]ContentBlock, error) {
+	pageObservation := r.Action == ComputerActionBrowser && r.Browser != nil && (r.Browser.Method == "bind" || r.Browser.Method == "observe")
 	g.mu.Lock()
 	epoch := g.epoch
 	g.mu.Unlock()
@@ -422,7 +425,7 @@ func (g *DesktopControlGate) Action(ctx context.Context, r ComputerActionRequest
 	}
 	defer g.unlock()
 	g.mu.Lock()
-	valid := !g.closed && g.epoch == epoch && (g.state == "agent" || g.state == "released" && g.resume && g.observed[r.SessionID] == epoch)
+	valid := !g.closed && g.epoch == epoch && (g.state == "agent" || g.state == "released" && g.resume && (pageObservation || g.observed[r.SessionID] == epoch))
 	state := g.state
 	g.mu.Unlock()
 	if !valid {
@@ -435,6 +438,16 @@ func (g *DesktopControlGate) Action(ctx context.Context, r ComputerActionRequest
 		return nil, ErrDesktopObservation
 	}
 	blocks, err := g.backend.Action(ctx, r)
+	if pageObservation {
+		// A failed page snapshot dispatched no input. After handback a fresh
+		// page observation is the browser's equivalent of native Observe.
+		g.mu.Lock()
+		if err == nil && !g.closed && g.epoch == epoch && g.state == "released" && g.resume {
+			g.observed[r.SessionID] = epoch
+		}
+		g.mu.Unlock()
+		return blocks, err
+	}
 	// A driver error may follow dispatch; cancellation is not proof the native
 	// action ended. Refuse takeover until this executor has been recovered.
 	if err != nil && !errors.Is(err, ErrComputerActionRejected) {

@@ -198,7 +198,10 @@ type ComputerObserveRequest struct {
 // the last observation: screen pixels, or window-local ones with PID/WindowID.
 type ComputerActionRequest struct {
 	// SessionID keeps observation and action in the same driver context.
-	SessionID     string
+	SessionID string
+	// ToolCallID is assigned by Core for associating captured results with the originating action.
+	ToolCallID    string
+	Browser       *BrowserRequest
 	Action        string
 	PID, WindowID int
 	Coordinate    *[2]float64
@@ -285,20 +288,21 @@ func (c computerCall) actions() []ComputerActionRequest {
 // computerInput is the superset input of computer_observe and computer_action
 // (contract: additionalProperties true).
 type computerInput struct {
-	ImageFormat     string    `json:"image_format"`
-	Action          string    `json:"action"`
-	Display         string    `json:"display"`
-	Coordinate      []float64 `json:"coordinate"`
-	StartCoordinate []float64 `json:"start_coordinate"`
-	Text            string    `json:"text"`
-	Button          string    `json:"button"`
-	Count           int       `json:"click_count"`
-	ScrollDirection string    `json:"scroll_direction"`
-	ScrollAmount    int       `json:"scroll_amount"`
-	PID             int       `json:"pid"`
-	WindowID        int       `json:"window_id"`
-	App             string    `json:"app"`
-	MenuPath        []string  `json:"menu_path"`
+	Browser         *BrowserRequest `json:"browser"`
+	ImageFormat     string          `json:"image_format"`
+	Action          string          `json:"action"`
+	Display         string          `json:"display"`
+	Coordinate      []float64       `json:"coordinate"`
+	StartCoordinate []float64       `json:"start_coordinate"`
+	Text            string          `json:"text"`
+	Button          string          `json:"button"`
+	Count           int             `json:"click_count"`
+	ScrollDirection string          `json:"scroll_direction"`
+	ScrollAmount    int             `json:"scroll_amount"`
+	PID             int             `json:"pid"`
+	WindowID        int             `json:"window_id"`
+	App             string          `json:"app"`
+	MenuPath        []string        `json:"menu_path"`
 	// Contract 1.14.0: hold_key / wait seconds, a batch, a zoom region.
 	Duration float64         `json:"duration"`
 	Actions  []computerInput `json:"actions"`
@@ -382,6 +386,9 @@ func (c *Core) prepareComputer(key coreKey, tool string, raw []byte) (computerCa
 		}
 		return call, nil
 	}
+	if input.Action == ComputerActionBrowser && !browserAvailable(c.opts.ComputerUse) {
+		return computerCall{}, errors.New("browser operations are unavailable on this executor")
+	}
 	if input.Action != ComputerActionBatch {
 		if input.Actions != nil {
 			return computerCall{}, errors.New(`actions go with action "batch"`)
@@ -399,6 +406,9 @@ func (c *Core) prepareComputer(key coreKey, tool string, raw []byte) (computerCa
 	var paused float64
 	call.steps = make([]ComputerActionRequest, 0, len(input.Actions))
 	for i, step := range input.Actions {
+		if step.Action == ComputerActionBrowser {
+			return computerCall{}, errors.New("browser operations must run individually, outside native batches")
+		}
 		if step.Actions != nil || step.Action == ComputerActionBatch {
 			return computerCall{}, fmt.Errorf("step %d: a step cannot be a batch", i+1)
 		}
@@ -527,6 +537,7 @@ func (c *Core) computerTool(ctx context.Context, key coreKey, params ToolCallPar
 			return ToolResultParams{}, err
 		}
 	}
+	call.action.ToolCallID = params.ToolCallID
 	var blocks []ContentBlock
 	switch {
 	case call.zoom != nil:
@@ -540,6 +551,16 @@ func (c *Core) computerTool(ctx context.Context, key coreKey, params ToolCallPar
 	}
 	if err != nil {
 		return ToolResultParams{}, err
+	}
+	if call.action.Action == ComputerActionBrowser {
+		// Page screenshots obey the same model image constraints as native
+		// observations. The host received the original for its replay before
+		// this model-facing conversion, and page refs remain its coordinate API.
+		blocks, _, err = fitScreenshot(blocks)
+		if err != nil {
+			return ToolResultParams{}, err
+		}
+		blocks = c.withoutImages(ctx, key.session, blocks)
 	}
 	return ToolResultParams{Outcome: ToolOutcomeSucceeded, Content: blocks}, nil
 }
@@ -752,6 +773,18 @@ func (in computerInput) actionRequest() (ComputerActionRequest, error) {
 	}
 	var err error
 	switch in.Action {
+	case ComputerActionBrowser:
+		if in.Browser == nil {
+			return request, errors.New("browser is required for action browser")
+		}
+		if in.PID != 0 || in.WindowID != 0 || len(in.Coordinate) > 0 || in.Text != "" {
+			return request, errors.New("browser action takes its parameters in browser")
+		}
+		if err := in.Browser.validate(); err != nil {
+			return request, err
+		}
+		browser := *in.Browser
+		request.Browser = &browser
 	case ComputerActionClick:
 		if request.Coordinate, err = point("coordinate", in.Coordinate); err != nil {
 			return request, err
@@ -1073,6 +1106,11 @@ func (d *CuaDriver) windowSession(sessionID string) string {
 // with the driver's advice in terms of the computer use tools.
 func (d *CuaDriver) Action(ctx context.Context, req ComputerActionRequest) ([]ContentBlock, error) {
 	switch req.Action {
+	case ComputerActionBrowser:
+		if req.Browser == nil {
+			return nil, errors.New("browser request is required")
+		}
+		return d.Browser(ctx, req.SessionID, *req.Browser)
 	case ComputerActionOpenApp:
 		result, err := d.OpenApp(ctx, req)
 		if err != nil {
