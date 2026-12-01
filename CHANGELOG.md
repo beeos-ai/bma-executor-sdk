@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.35.0
+
+- Executor registrations can declare `workspace_read_recovery` to receive absolute workspace text reads that can wait for the person at the computer to approve folder access. Executors without this capability continue to use the existing process route.
+
 ## 1.34.0
 
 - Go: `ProcessOptions.ConsentWait` declares how long `Launch` may hold a `process.start` for the consent of the person at the computer (for example a desktop app allowing a screen capture) as `capabilities.process.consent_wait_ms` (executor contract 2.15.0). The platform waits that much longer than its 30 s request timeout for the answer, so a start the person allows late is no longer an unknown outcome for the model. Zero (the default) declares nothing.
