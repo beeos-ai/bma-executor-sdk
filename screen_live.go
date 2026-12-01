@@ -27,12 +27,26 @@ type ScreenLiveCommand struct {
 	Token             string `json:"token,omitempty"`
 	PublisherIdentity string `json:"publisher_identity,omitempty"`
 	ExpiresAtMS       int64  `json:"expires_at_ms"`
+	// TTLMS is the publisher's lease from when the command arrives (start,
+	// renew; contract 2.12.0). Use Deadline, not ExpiresAtMS.
+	TTLMS int64 `json:"ttl_ms,omitempty"`
 	// Width x Height is the desktop size the session asked for, on
 	// screen_live_start only; both are zero when the session left it to the machine.
 	Width  uint16 `json:"width,omitempty"`
 	Height uint16 `json:"height,omitempty"`
 }
 type ScreenLiveHandler func(context.Context, ScreenLiveCommand) (ScreenLiveResult, error)
+
+// Deadline is where the lease of a command that arrived at now ends on this
+// machine: TTLMS after now on now's monotonic clock (a drifted wall clock
+// cannot shorten or refuse it); without TTLMS (an older platform)
+// ExpiresAtMS on the wall clock.
+func (c ScreenLiveCommand) Deadline(now time.Time) time.Time {
+	if c.TTLMS > 0 {
+		return now.Add(time.Duration(c.TTLMS) * time.Millisecond)
+	}
+	return now.Add(time.UnixMilli(c.ExpiresAtMS).Sub(now))
+}
 
 // ServeScreenLive must be configured before Start. It is deliberately limited
 // to a machine-scoped client, not a harness's workspace session.

@@ -107,8 +107,11 @@ type DesktopControlGate struct {
 	mediaID                string
 	lease, identity, state string
 	until, heartbeat       time.Time
-	observed               map[string]uint64
-	resume                 bool
+	// grantExpiresMS is the current grant's deadline on the platform's clock
+	// (screen.control expires_at_ms): the expiry its signed input names.
+	grantExpiresMS int64
+	observed       map[string]uint64
+	resume         bool
 	// dropPending is set while the device lease of the released human lease
 	// was not confirmed dropped; dropResume is what that release asked for.
 	dropPending, dropResume bool
@@ -140,6 +143,12 @@ func (g *DesktopControlGate) Grant(ctx context.Context, epoch uint64, lease, ide
 	return g.grant(ctx, epoch, lease, identity, deadline, nil, "")
 }
 func (g *DesktopControlGate) grant(ctx context.Context, epoch uint64, lease, identity string, deadline time.Time, key []byte, mediaID string) error {
+	return g.grantUntil(ctx, epoch, lease, identity, deadline, deadline.UnixMilli(), key, mediaID)
+}
+
+// grantUntil grants until deadline on this executor's clock; expiresMS is the
+// same lease's deadline on the platform's clock, which signed input names.
+func (g *DesktopControlGate) grantUntil(ctx context.Context, epoch uint64, lease, identity string, deadline time.Time, expiresMS int64, key []byte, mediaID string) error {
 	now := time.Now()
 	if g.native == nil || epoch == 0 || lease == "" || identity == "" {
 		return rejectDesktopControl(ErrDesktopControl, "invalid_binding", deadline, now)
@@ -164,7 +173,7 @@ func (g *DesktopControlGate) grant(ctx context.Context, epoch uint64, lease, ide
 		valid := g.state == "human" && g.lease == lease && g.identity == identity && bytes.Equal(g.key, key) && g.mediaID == mediaID && now.Before(g.until) && now.Before(g.heartbeat)
 		device, held := g.native.(NativeDesktopLease)
 		if valid && !held {
-			g.until = now.Add(deadline.Sub(now))
+			g.until, g.grantExpiresMS = now.Add(deadline.Sub(now)), expiresMS
 			g.armLocked()
 		}
 		g.mu.Unlock()
@@ -184,7 +193,7 @@ func (g *DesktopControlGate) grant(ctx context.Context, epoch uint64, lease, ide
 		if g.epoch != epoch || g.state != "human" || g.lease != lease {
 			return rejectDesktopControl(ErrDesktopControl, "state_changed_during_renew", deadline, time.Now())
 		}
-		g.until = now.Add(deadline.Sub(now))
+		g.until, g.grantExpiresMS = now.Add(deadline.Sub(now)), expiresMS
 		g.armLocked()
 		return nil
 	}
@@ -240,7 +249,7 @@ func (g *DesktopControlGate) grant(ctx context.Context, epoch uint64, lease, ide
 	g.mediaID = mediaID
 	g.lease = lease
 	g.identity = identity
-	g.until = now.Add(deadline.Sub(now))
+	g.until, g.grantExpiresMS = now.Add(deadline.Sub(now)), expiresMS
 	g.heartbeat = time.Now().Add(5 * time.Second)
 	g.state = "human"
 	g.armLocked()

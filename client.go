@@ -1614,7 +1614,8 @@ func (c *Client) heartbeat() {
 	if state != ConnectionStateReady && state != ConnectionStateDraining {
 		return
 	}
-	params := ExecutorHeartbeatParams{ConnectionID: c.ConnectionID(), ActiveSessions: c.ActiveSessions()}
+	params := ExecutorHeartbeatParams{ConnectionID: c.ConnectionID(), ActiveSessions: c.ActiveSessions(),
+		SentAtMS: time.Now().UnixMilli()}
 	if c.options.HeartbeatLoad != nil {
 		params.Load = c.options.HeartbeatLoad()
 	}

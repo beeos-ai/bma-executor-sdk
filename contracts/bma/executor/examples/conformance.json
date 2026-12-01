@@ -216,7 +216,8 @@
             "commits": 5,
             "conflicts": 1,
             "commit_failures": 0
-          }
+          },
+          "sent_at_ms": 1793448015000
         }
       }
     },
@@ -1984,7 +1985,8 @@
           "url": "wss://api.example.test/internal/realtime/desktop/media",
           "token": "fixture-publisher-token",
           "publisher_identity": "publisher_cap_phone",
-          "expires_at_ms": 1767225630000
+          "expires_at_ms": 1767225630000,
+          "ttl_ms": 30000
         }
       }
     },
@@ -2013,7 +2015,8 @@
           "lease_id": "lease_1",
           "identity": "viewer_7f3a",
           "input_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-          "expires_at_ms": 1767225628000
+          "expires_at_ms": 1767225628000,
+          "ttl_ms": 28000
         }
       }
     },
