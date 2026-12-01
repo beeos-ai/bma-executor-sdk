@@ -1,6 +1,6 @@
 {
   "source_repository": "beeos-ai/beeos-managed-agents",
-  "source_commit": "9499ab4283a94a8900564c693ce48e39ebec7fc7",
+  "source_commit": "6b9d7dc3c6452405f4927632082894e8ce4e3aa5",
   "protocols": [
     "bma.executor.v1",
     "bma.executor.v1.1"
