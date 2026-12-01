@@ -448,9 +448,9 @@ Parallel sessions are independent.
 
 | Item | Value |
 | --- | --- |
-| server → executor control frame | 64 KiB |
-| executor → server control frame (server read limit) | 16 MiB + 1 MiB |
-| bmad read limit | 4 MiB |
+| server → executor control frame | 8 MiB, at most the executor's `capabilities.max_control_frame_bytes` (1 MiB when absent) |
+| executor → server control frame (server read limit) | 8 MiB |
+| SDK read limit (declared as `capabilities.max_control_frame_bytes`) | 8 MiB |
 | MCP frame | 1 MiB |
 | heartbeat / lease TTL | 15s / 60s default, 10 min max |
 | JWT TTL / register timeout | 5 min / 10s |

@@ -111,6 +111,8 @@ test('capabilities advertise registered tools; an explicit enabled:false wins', 
     assert.deepEqual(executor.capabilities.shell, { enabled: false })
     assert.deepEqual(executor.capabilities.files, { enabled: true, read_roots: ['/w'] })
     assert.equal(executor.capabilities.computer_use, false)
+    // The client declares the 8 MiB control frame it reads (contract 2.14.0).
+    assert.equal(executor.capabilities.max_control_frame_bytes, 8 << 20)
   } finally {
     close()
   }

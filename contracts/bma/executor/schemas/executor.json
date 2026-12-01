@@ -432,6 +432,11 @@
           "type": "boolean",
           "description": "Typed browser operations in computer_action with action browser and ComputerBrowserRequest. Requires computer_use. Absent or false means this executor only offers native computer operations."
         },
+        "max_control_frame_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Contract 2.901.0. The largest control frame (UTF-8 bytes) this executor reads. The harness sends this connection no frame larger than the smaller of this and its own limit (8 MiB); a turn.start that does not fit ends its turn with session.error turn_config_too_large. Absent: 1048576 (1 MiB, what every executor SDK release before this member reads). The executor SDKs declare it for the connection they read with; send it with executor.capabilities.update too."
+        },
         "computer_windows": {
           "type": "boolean",
           "description": "Contract 2.11.0. The computer use backend sees windows: computer_observe lists the screen's windows and observes one window (pid and window_id) with its accessibility tree, computer_action targets one window and runs open_app and menu. Requires computer_use. Absent or false: screenshots and screen coordinates only (an X11 desktop), so the platform's tool descriptions promise no windows."

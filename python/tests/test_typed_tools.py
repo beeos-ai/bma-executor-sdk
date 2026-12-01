@@ -136,6 +136,8 @@ async def test_capabilities_advertise_only_registered_tools() -> None:
         assert executor.capabilities["shell"] == {"enabled": False}
         assert executor.capabilities["files"] == {"enabled": True, "read_roots": ["/w"]}
         assert executor.capabilities["computer_use"] is False
+        # The client declares the 8 MiB control frame it reads (contract 2.14.0).
+        assert executor.capabilities["max_control_frame_bytes"] == 8 << 20
 
 
 def test_on_tool_call_is_gone() -> None:

@@ -66,7 +66,7 @@ import {
 } from './errors.js'
 import { DEFAULT_PROTOCOLS } from './local.js'
 import { RpcPeer, type LogLevel, type Logger } from './rpc.js'
-import { dialWebSocket, FrameChannel, type Conn } from './transport.js'
+import { dialWebSocket, FrameChannel, MAX_FRAME_BYTES, type Conn } from './transport.js'
 
 /** The executor origin of the hosted deployment. */
 export const DEFAULT_BASE_URL = 'https://executor.beeos.ai'
@@ -716,6 +716,7 @@ export class ExecutorClient {
       enabled: (capabilities.files?.enabled ?? true) && has('read', 'write', 'edit', 'glob', 'grep', 'list_files'),
     }
     capabilities.computer_use = false
+    capabilities.max_control_frame_bytes = MAX_FRAME_BYTES
     if (this.agent) capabilities.agent = this.agent.capability
     return capabilities
   }

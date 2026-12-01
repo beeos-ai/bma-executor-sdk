@@ -19,6 +19,7 @@
             "version": "0.9.0"
           },
           "capabilities": {
+            "max_control_frame_bytes": 8388608,
             "shell": {
               "enabled": true
             },
@@ -68,7 +69,7 @@
         "server_time": "2026-10-31T12:00:00Z",
         "heartbeat_interval_ms": 15000,
         "lease_ttl_ms": 60000,
-        "max_control_frame_bytes": 65536,
+        "max_control_frame_bytes": 8388608,
         "max_mcp_frame_bytes": 1048576,
         "drain": false,
         "protocol": "bma.executor.v1.1",
