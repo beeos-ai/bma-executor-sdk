@@ -628,6 +628,7 @@ func (c *Client) registeredCapabilities() Capabilities {
 	files.Enabled = files.Enabled && has(ToolNameRead, ToolNameWrite, ToolNameEdit, ToolNameGlob, ToolNameGrep, ToolNameListFiles)
 	capabilities.Shell, capabilities.Files = &shell, &files
 	capabilities.ComputerUse = capabilities.ComputerUse && has(ToolNameComputerObserve) && has(ToolNameComputerAction)
+	capabilities.ComputerWindows = capabilities.ComputerWindows && capabilities.ComputerUse
 	return capabilities
 }
 

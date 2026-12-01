@@ -109,7 +109,8 @@ func TestComputerPreflightRefusesBeforeTheBackend(t *testing.T) {
 	if result := callComputer(t, session, ToolNameComputerAction, click); result.IsError {
 		t.Fatalf("result = %+v", result)
 	}
-	if got := computer.seen(); got != "preflight,action" {
+	// The action's result ends with a screenshot of the screen after it.
+	if got := computer.seen(); got != "preflight,action,observe" {
 		t.Fatalf("calls = %s", got)
 	}
 	// A bad input is refused before the preflighter.

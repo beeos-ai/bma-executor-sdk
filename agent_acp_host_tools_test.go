@@ -241,7 +241,10 @@ func (c *approvingComputer) NeedsObserveApproval(_ context.Context, req Computer
 	return c.needs
 }
 
-func (c *approvingComputer) NeedsActionApproval(context.Context, ComputerActionRequest) bool {
+func (c *approvingComputer) NeedsActionApproval(_ context.Context, req ComputerActionRequest) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sessions = append(c.sessions, req.SessionID)
 	return c.needs
 }
 
@@ -258,12 +261,12 @@ func TestACPAgentComputerUseApprover(t *testing.T) {
 	}{
 		"host lets it run":      {},
 		"host asks":             {needs: true, wantAsks: true},
-		"platform names it":     {policy: `{"computer_observe":"ask"}`, wantAsks: true},
-		"host ceiling names it": {ceiling: map[string]string{ToolNameComputerObserve: "ask"}, wantAsks: true},
+		"platform names it":     {policy: `{"computer_action":"ask"}`, wantAsks: true},
+		"host ceiling names it": {ceiling: map[string]string{ToolNameComputerAction: "ask"}, wantAsks: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			model := newScriptedToolModel(t)
-			model.name, model.args = ToolNameComputerObserve, `{}`
+			model.name, model.args = ToolNameComputerAction, `{"action":"key","text":"Return","description":"x"}`
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			computer := &approvingComputer{needs: c.needs}
@@ -320,15 +323,11 @@ func TestACPAgentComputerUseIsAHostToolApprovedOnThePlatform(t *testing.T) {
 	t.Cleanup(core.Close)
 	f := startACPFixture(t, ctx, ACPAgentOptions{Command: command, Core: core, AskUserQuestion: true, Upstream: ACPModelUpstream{BaseURL: model.server.URL + "/v1", Model: "scripted"}})
 	f.start(t, ctx, "sesn_cu", "turn_1", "look at the screen")
-	f.platform.waitFor(t, "permission", func() bool { return len(f.platform.interactions) == 1 })
-	request := f.platform.interactions[0]
-	if request.ToolName != ToolNameComputerObserve || request.InteractionID != ApprovalID("sesn_cu", "turn_1", "call_h1") {
-		t.Fatalf("interaction.request = %+v", request)
-	}
-	if _, err := f.executor.RespondInteraction(ctx, InteractionResponseParams{SessionID: "sesn_cu", InteractionID: request.InteractionID, Outcome: InteractionOutcomeAllow}); err != nil {
-		t.Fatal(err)
-	}
+	// An observation has no effect on the desktop: allowed by default, nobody is asked.
 	assertIdle(t, f.platform.waitIdle(t, "turn_1"), TurnOutcomeCompleted)
+	if len(f.platform.interactions) != 0 {
+		t.Fatalf("asked %d times, want none", len(f.platform.interactions))
+	}
 	events := eventsOf(f.platform.snapshot(), "turn_1")
 	if got := strings.Join(eventTypes(events), ","); got != "session.status_running,agent.tool_use,agent.tool_result,agent.message,session.status_idle" {
 		t.Fatalf("events = %s", got)
@@ -367,9 +366,9 @@ func TestACPAgentComputerUsePreflightBeforeApproval(t *testing.T) {
 		"refused": {tool: ToolNameComputerAction, args: `{"action":"click","coordinate":[1,2],"description":"x"}`, refuse: true,
 			calls: "preflight", result: "computer_use_denied_app: Terminal is off limits"},
 		"passes": {tool: ToolNameComputerAction, args: `{"action":"click","coordinate":[1,2],"description":"x"}`,
-			calls: "preflight,approve,action", result: "clicked"},
+			calls: "preflight,approve,action,observe", result: "clicked", images: 1},
 		"text-only model": {tool: ToolNameComputerObserve, args: `{"description":"x"}`, textOnly: true,
-			calls: "preflight,approve,observe", result: "cannot read images"},
+			calls: "preflight,observe", result: "cannot read images"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			model := newScriptedToolModel(t)

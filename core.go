@@ -491,6 +491,7 @@ func (c *Core) Capabilities() Capabilities {
 	}
 	capabilities.ComputerUse = c.opts.ComputerUse != nil
 	capabilities.BrowserUse = c.opts.AdvertiseBrowserUse && browserAvailable(c.opts.ComputerUse)
+	capabilities.ComputerWindows = windowsAvailable(c.opts.ComputerUse)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, capability := range c.capabilities {

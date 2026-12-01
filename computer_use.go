@@ -44,16 +44,12 @@ import (
 // then.
 var ErrComputerUseUnavailable = errors.New("bmaexecutor: computer use backend is unavailable")
 
-// ComputerActionOpenApp opens an app (ComputerActionRequest.App: a name or a
-// bundle id) and brings it to the front. It is an action of the host tool
-// computer_action of a local brain, not of the contract's ComputerAction enum.
-const ComputerActionOpenApp = "open_app"
-
-// ComputerActionMenu runs an item of an app's menu bar by its labels
+// ComputerActionOpenApp (generated, contract ComputerAction) opens an app
+// (ComputerActionRequest.App: a name or a bundle id) and brings it to the
+// front; ComputerActionMenu runs an item of an app's menu bar by its labels
 // (ComputerActionRequest.MenuPath, for example ["Window", "Weixin"]) in the
-// window PID/WindowID names. Like open_app it is an action of the host tool
-// only.
-const ComputerActionMenu = "menu"
+// window PID/WindowID names. Both need a backend that sees windows
+// (ComputerWindowsBackend, capabilities.computer_windows).
 
 // ComputerActionClipboardRead (generated, contract ComputerAction) returns
 // the text on the machine's clipboard; ComputerActionClipboardWrite
@@ -234,6 +230,25 @@ type ComputerActionRequest struct {
 type ComputerUseBackend interface {
 	Observe(ctx context.Context, req ComputerObserveRequest) ([]ContentBlock, error)
 	Action(ctx context.Context, req ComputerActionRequest) ([]ContentBlock, error)
+}
+
+// ComputerWindowsBackend is implemented by a ComputerUseBackend that sees
+// windows: Observe lists the screen's windows and observes one (PID and
+// WindowID) with its accessibility tree, Action targets one window and runs
+// open_app and menu. The executor then declares capabilities.computer_windows
+// and the tools' descriptions name windows; a backend without it (an X11
+// desktop: screenshots and screen coordinates) is promised none. Wrapping
+// hosts pass it on.
+type ComputerWindowsBackend interface {
+	ComputerWindows() bool
+}
+
+// ComputerWindows implements ComputerWindowsBackend.
+func (d *CuaDriver) ComputerWindows() bool { return true }
+
+func windowsAvailable(backend ComputerUseBackend) bool {
+	w, ok := backend.(ComputerWindowsBackend)
+	return ok && w.ComputerWindows()
 }
 
 // ComputerUseApprover is optionally implemented by a ComputerUseBackend whose
@@ -537,15 +552,19 @@ func (c *Core) computerTool(ctx context.Context, key coreKey, params ToolCallPar
 			return ToolResultParams{}, err
 		}
 	}
+	limits := defaultImageLimits
+	if params.ImageLimits != nil && params.ImageLimits.MaxLongEdge > 0 {
+		limits = *params.ImageLimits
+	}
 	call.action.ToolCallID = params.ToolCallID
 	var blocks []ContentBlock
 	switch {
 	case call.zoom != nil:
-		blocks, err = c.computerZoom(ctx, key, call.observe, *call.zoom)
+		blocks, err = c.computerZoom(ctx, key, call.observe, *call.zoom, limits)
 	case call.tool == ToolNameComputerObserve:
-		blocks, err = c.computerObserve(ctx, key, call.observe)
+		blocks, err = c.computerObserve(ctx, key, call.observe, limits)
 	case call.steps != nil:
-		return c.computerBatch(ctx, key, call.steps), nil
+		return c.computerBatch(ctx, key, call.steps, limits), nil
 	default:
 		blocks, err = c.computerAction(ctx, call.action)
 	}
@@ -556,18 +575,69 @@ func (c *Core) computerTool(ctx context.Context, key coreKey, params ToolCallPar
 		// Page screenshots obey the same model image constraints as native
 		// observations. The host received the original for its replay before
 		// this model-facing conversion, and page refs remain its coordinate API.
-		blocks, _, err = fitScreenshot(blocks)
+		blocks, _, err = fitScreenshot(blocks, limits)
 		if err != nil {
 			return ToolResultParams{}, err
 		}
 		blocks = c.withoutImages(ctx, key.session, blocks)
+	} else if call.tool == ToolNameComputerAction && attachesScreenshot(call.action.Action) && !hasImage(blocks) {
+		blocks = c.screenshotAfter(ctx, key, call.action, blocks, limits)
 	}
 	return ToolResultParams{Outcome: ToolOutcomeSucceeded, Content: blocks}, nil
 }
 
+// actionSettle is how long a single action's screen gets to settle before
+// the screenshot the result ends with (the evaluated value; Anthropic's
+// reference implementation waits 2 s).
+const actionSettle = time.Second
+
+// attachesScreenshot reports whether a single action's result ends with a
+// screenshot of the screen after it: every action that can change the
+// screen. The clipboard actions do not; a browser action's host answers its
+// own observation.
+func attachesScreenshot(action string) bool {
+	switch action {
+	case ComputerActionClipboardRead, ComputerActionClipboardWrite, ComputerActionBrowser:
+		return false
+	}
+	return true
+}
+
+func hasImage(blocks []ContentBlock) bool {
+	for _, b := range blocks {
+		if b.Type == ContentBlockTypeImage {
+			return true
+		}
+	}
+	return false
+}
+
+// screenshotAfter ends a single action's result with a screenshot of its
+// target (the screen, or its window) once the screen settled, so the model
+// sees the outcome without another computer_observe (Anthropic computer use
+// toolset: the application attaches a screenshot to the last result; OpenAI
+// computer: every computer_call_output is a screenshot). A brain sends only
+// the last such screenshot of one model message. A failed screenshot is
+// reported in the text; the action itself succeeded.
+func (c *Core) screenshotAfter(ctx context.Context, key coreKey, action ComputerActionRequest, blocks []ContentBlock,
+	limits ImageLimits) []ContentBlock {
+	if action.Action != ComputerActionWait {
+		select {
+		case <-ctx.Done():
+			return blocks
+		case <-time.After(actionSettle):
+		}
+	}
+	shot, err := c.computerObserve(ctx, key, ComputerObserveRequest{SessionID: key.session, PID: action.PID, WindowID: action.WindowID}, limits)
+	if err != nil {
+		return append(blocks, ContentBlock{Type: ContentBlockTypeText, Text: "screenshot after the action failed: " + err.Error()})
+	}
+	return append(blocks, shot...)
+}
+
 // computerObserve takes a screenshot, scales it to fit the model's image
 // limits and records its frame.
-func (c *Core) computerObserve(ctx context.Context, key coreKey, req ComputerObserveRequest) ([]ContentBlock, error) {
+func (c *Core) computerObserve(ctx context.Context, key coreKey, req ComputerObserveRequest, limits ImageLimits) ([]ContentBlock, error) {
 	blocks, err := c.opts.ComputerUse.Observe(ctx, req)
 	if err != nil {
 		return nil, err
@@ -576,7 +646,7 @@ func (c *Core) computerObserve(ctx context.Context, key coreKey, req ComputerObs
 	// An observation that names an image format is a viewer's (desktop
 	// snapshot): it keeps the screen's pixels and size.
 	if req.ImageFormat == "" {
-		if blocks, scale, err = fitScreenshot(blocks); err != nil {
+		if blocks, scale, err = fitScreenshot(blocks, limits); err != nil {
 			return nil, err
 		}
 	}
@@ -608,7 +678,7 @@ const batchHalt = "Not executed: an earlier computer action in this batch failed
 // computerBatch runs a batch's steps in order and stops at the first failure;
 // every step is reported, and a screenshot of the last step's target ends the
 // result so the model sees the outcome without another round trip.
-func (c *Core) computerBatch(ctx context.Context, key coreKey, steps []ComputerActionRequest) ToolResultParams {
+func (c *Core) computerBatch(ctx context.Context, key coreKey, steps []ComputerActionRequest, limits ImageLimits) ToolResultParams {
 	var report strings.Builder
 	failed := false
 	for i, step := range steps {
@@ -632,7 +702,7 @@ func (c *Core) computerBatch(ctx context.Context, key coreKey, steps []ComputerA
 	}
 	last := steps[len(steps)-1]
 	content := []ContentBlock{{Type: ContentBlockTypeText, Text: report.String()}}
-	shot, err := c.computerObserve(ctx, key, ComputerObserveRequest{SessionID: key.session, PID: last.PID, WindowID: last.WindowID})
+	shot, err := c.computerObserve(ctx, key, ComputerObserveRequest{SessionID: key.session, PID: last.PID, WindowID: last.WindowID}, limits)
 	if err != nil {
 		content = append(content, ContentBlock{Type: ContentBlockTypeText, Text: "screenshot after the batch failed: " + err.Error()})
 	} else {
@@ -648,7 +718,7 @@ func (c *Core) computerBatch(ctx context.Context, key coreKey, steps []ComputerA
 // resolution, scaled only as far as the image limits need. The region is in
 // pixels of the target's last screenshot; the frame does not change, so later
 // coordinates stay those of the full screenshot.
-func (c *Core) computerZoom(ctx context.Context, key coreKey, req ComputerObserveRequest, region [4]float64) ([]ContentBlock, error) {
+func (c *Core) computerZoom(ctx context.Context, key coreKey, req ComputerObserveRequest, region [4]float64, limits ImageLimits) ([]ContentBlock, error) {
 	scale := 1.0
 	if f := c.frames.frameFor(key, req.PID, req.WindowID); f != nil && f.Scale > 0 {
 		scale = f.Scale
@@ -668,7 +738,7 @@ func (c *Core) computerZoom(ctx context.Context, key coreKey, req ComputerObserv
 	}
 	crop := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
 	draw.Draw(crop, crop.Bounds(), src, rect.Min, draw.Src)
-	img, _ := fitImage(crop)
+	img, _ := fitImage(crop, limits)
 	block, err := encodeImage(img, mime)
 	if err != nil {
 		return nil, err

@@ -12,8 +12,8 @@ package bmaexecutor
 //	computer_observe, computer_action  the hands' computer use tools: turn.start config.host_tools when the
 //	                                   hands are elsewhere (tools_mcp_*, contract 1.8.0, run there), or with
 //	                                   CoreOptions.ComputerUse this machine's own desktop.
-//	                                   Default ask: a screenshot leaves the machine for the model and
-//	                                   an action drives the real desktop, so each call is approved on
+//	                                   Default: computer_observe allow (no effect on the desktop),
+//	                                   computer_action ask (it drives the real desktop), approved on
 //	                                   the platform (any client of the session) unless the turn's
 //	                                   tool_policy says otherwise. A backend that implements
 //	                                   ComputerUseApprover may let the calls it judges safe run
@@ -32,6 +32,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"slices"
 	"strings"
 )
@@ -88,36 +89,58 @@ var acpAskUserQuestion = BrainTool{
 var computerStepDescription = map[string]any{"type": "string", "description": "What this step does, in one sentence in the user's language, " +
 	`naming the app and the object, for example "Search for contact Q in Slack". At most 40 characters; no coordinates.`}
 
-// acpComputerActions are the actions of the local brain's computer_action.
-var acpComputerActions = []string{ComputerActionClick, ComputerActionType, ComputerActionKey, ComputerActionScroll, ComputerActionDrag,
-	ComputerActionMouseMove, ComputerActionHoldKey, ComputerActionWait, ComputerActionOpenApp, ComputerActionMenu,
-	ComputerActionClipboardRead, ComputerActionClipboardWrite}
+// computerInputSchema is one generated contract input schema
+// (computer_tools_gen.go) as a BrainTool's parameters, with the step
+// description every local computer use call carries (required).
+func computerInputSchema(raw string) map[string]any {
+	var schema map[string]any
+	if err := json.Unmarshal([]byte(raw), &schema); err != nil {
+		panic("bmaexecutor: generated computer schema: " + err.Error())
+	}
+	schema = stringLists(schema).(map[string]any)
+	schema["properties"].(map[string]any)["description"] = computerStepDescription
+	schema["required"] = append(schema["required"].([]string), "description")
+	return schema
+}
 
-// computerRegion, computerDuration and computerSteps are the contract 1.14.0
-// inputs: the zoom region, the hold_key / wait seconds and a batch.
-var (
-	computerRegion = map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 4, "maxItems": 4,
-		"description": "[x0, y0, x1, y1] in pixels of the last screenshot: zoom on that area. Later coordinates stay those of the full screenshot."}
-	computerDuration = map[string]any{"type": "number", "exclusiveMinimum": 0, "maximum": maxComputerDuration,
-		"description": "Seconds to hold the keys (hold_key) or to wait (wait)."}
-	computerSteps = map[string]any{"type": "array", "minItems": 1, "maxItems": maxBatchSteps,
-		"description": "The steps of batch, each a computer_action input other than batch (no description), run in order; " +
-			"the first failure stops the batch. The result reports each step and ends with a screenshot, so do not observe after it.",
-		"items": map[string]any{"type": "object", "required": []string{"action"}, "properties": map[string]any{
-			"action":           map[string]any{"type": "string", "enum": acpComputerActions},
-			"coordinate":       map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 2, "maxItems": 2},
-			"start_coordinate": map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 2, "maxItems": 2},
-			"text":             map[string]any{"type": "string"},
-			"button":           map[string]any{"type": "string", "enum": []string{"left", "right", "middle"}},
-			"click_count":      map[string]any{"type": "integer", "minimum": 1, "maximum": 3},
-			"scroll_direction": map[string]any{"type": "string", "enum": []string{"up", "down", "left", "right"}},
-			"scroll_amount":    map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
-			"duration":         map[string]any{"type": "number"},
-			"pid":              map[string]any{"type": "integer"},
-			"window_id":        map[string]any{"type": "integer"},
-		}}}
-)
+// stringLists turns the JSON arrays of strings in v (enum, required) into
+// []string, as the hand-written schemas have them.
+func stringLists(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, child := range t {
+			t[k] = stringLists(child)
+		}
+		return t
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, e := range t {
+			s, ok := e.(string)
+			if !ok {
+				for i := range t {
+					t[i] = stringLists(t[i])
+				}
+				return t
+			}
+			out = append(out, s)
+		}
+		return out
+	}
+	return v
+}
 
+// withBrowser adds the typed browser input to a computer_action schema.
+func withBrowser(schema map[string]any) map[string]any {
+	properties := schema["properties"].(map[string]any)
+	properties["browser"] = browserInputSchema()
+	action := properties["action"].(map[string]any)
+	action["enum"] = append(slices.Clone(action["enum"].([]string)), ComputerActionBrowser)
+	return schema
+}
+
+// The local brain's computer use tools on a backend that sees windows
+// (ComputerWindowsBackend): their inputs are the contract's (generated), their
+// descriptions name windows, open_app and menu.
 var acpComputerObserve = BrainTool{
 	Name: ToolNameComputerObserve,
 	Description: "Take a screenshot of this computer's screen with the list of its windows (pid, window_id, app, title), " +
@@ -125,13 +148,8 @@ var acpComputerObserve = BrainTool{
 		"For a desktop app, use these tools rather than bash: open it with computer_action open_app, then observe its window by pid and window_id. " +
 		"Do not look for apps or read environment variables with bash. " +
 		"region zooms: it returns that part of the last screenshot at full resolution, to read small text or controls.",
-	Parameters: acpObject([]string{"description"}, map[string]any{
-		"description": computerStepDescription,
-		"region":      computerRegion,
-		"pid":         map[string]any{"type": "integer", "description": "Process id of the window to observe (with window_id)."},
-		"window_id":   map[string]any{"type": "integer", "description": "Window id from the window list (with pid)."},
-	}),
-	ReadOnly: true, Kind: "read", Permission: "ask",
+	Parameters: computerInputSchema(computerWindowsObserveInputSchemaJSON),
+	ReadOnly:   true, Kind: "read", Permission: "allow",
 }
 
 var acpComputerAction = BrainTool{
@@ -156,26 +174,37 @@ var acpComputerAction = BrainTool{
 		"- If the same approach fails twice, try a different one; after three different approaches fail, stop and ask the user. " +
 		"Do not experiment with the tool itself.\n" +
 		"- Open apps with open_app; do not use bash, osascript or open to find, start or control apps.",
-	Parameters: acpObject([]string{"action", "description"}, map[string]any{
-		"description": computerStepDescription,
-		"browser":     browserInputSchema(),
-		"action":      map[string]any{"type": "string", "enum": append(slices.Clone(acpComputerActions), ComputerActionBrowser, ComputerActionBatch)},
-		"actions":     computerSteps,
-		"duration":    computerDuration,
-		"app":         map[string]any{"type": "string", "description": `App to open with open_app: its name such as "TextEdit", or its bundle id such as "com.apple.TextEdit".`},
-		"menu_path": map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1, "maxLength": maxMenuLabel},
-			"minItems": 2, "maxItems": maxMenuItems, "description": `Menu labels from the menu bar to the item for menu, exactly as shown, the item last, for example ["File", "Save As..."]; a top-level label alone is refused.`},
-		"coordinate":       map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[x, y] for click, scroll and the end of drag."},
-		"start_coordinate": map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[x, y] where drag starts."},
-		"text":             map[string]any{"type": "string", "description": `Text to type, or a key or chord such as "Return" or "ctrl+s"; for clipboard_write the text to put on the clipboard.`},
-		"button":           map[string]any{"type": "string", "enum": []string{"left", "right", "middle"}},
-		"click_count":      map[string]any{"type": "integer", "minimum": 1, "maximum": 3},
-		"scroll_direction": map[string]any{"type": "string", "enum": []string{"up", "down", "left", "right"}},
-		"scroll_amount":    map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
-		"pid":              map[string]any{"type": "integer", "description": "Process id of the target window (with window_id)."},
-		"window_id":        map[string]any{"type": "integer", "description": "Target window id (with pid); input then goes to that window in the background."},
-	}),
-	Kind: "other", Permission: "ask",
+	Parameters: withBrowser(computerInputSchema(computerWindowsActionInputSchemaJSON)),
+	Kind:       "other", Permission: "ask",
+}
+
+// The local brain's computer use tools on a backend without windows (an X11
+// desktop): screenshots and screen coordinates only.
+var acpNativeComputerObserve = BrainTool{
+	Name: ToolNameComputerObserve,
+	Description: "Take a screenshot of this computer's screen. Coordinates for computer_action are pixels of the screenshot. " +
+		"region zooms: it returns that part of the last screenshot at full resolution, to read small text or controls.",
+	Parameters: computerInputSchema(computerObserveInputSchemaJSON),
+	ReadOnly:   true, Kind: "read", Permission: "allow",
+}
+
+var acpNativeComputerAction = BrainTool{
+	Name: ToolNameComputerAction,
+	Description: browserActionDescription +
+		"Use this computer's mouse and keyboard: click (button right for a context menu, click_count 2 or 3), type, key, scroll, drag, " +
+		"mouse_move (hover), hold_key or wait; batch with actions runs several steps in one call, in order, stops at the first failure and ends with a screenshot; " +
+		"clipboard_read returns the clipboard's text and clipboard_write (text) replaces it. " +
+		"Coordinates are pixels of the last screenshot. The result of an action ends with a screenshot of the screen after it, so observe only when you need another look.",
+	Parameters: withBrowser(computerInputSchema(computerActionInputSchemaJSON)),
+	Kind:       "other", Permission: "ask",
+}
+
+// localComputerObserve is computer_observe for the backend.
+func localComputerObserve(backend ComputerUseBackend) BrainTool {
+	if windowsAvailable(backend) {
+		return acpComputerObserve
+	}
+	return acpNativeComputerObserve
 }
 
 // turnTools are a turn's tools besides the six: ask_user_question
@@ -210,7 +239,7 @@ func (a *BrainHost) turnTools(config AgentTurnConfig, remote bool) ([]BrainTool,
 				Permission: cmp.Or(h.Permission, "ask")})
 		}
 		if !remote && a.opts.Core.opts.ComputerUse != nil {
-			tools = append(tools, acpComputerObserve, localComputerAction(a.opts.Core.opts.ComputerUse))
+			tools = append(tools, localComputerObserve(a.opts.Core.opts.ComputerUse), localComputerAction(a.opts.Core.opts.ComputerUse))
 		}
 	}
 	if len(config.CustomTools) > 0 && !a.caps.CustomTools {

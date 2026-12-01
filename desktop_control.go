@@ -124,6 +124,9 @@ func NewDesktopControlGate(backend ComputerUseBackend, native NativeDesktopInput
 }
 
 func (g *DesktopControlGate) BrowserAvailable() bool { return browserAvailable(g.backend) }
+
+// ComputerWindows implements ComputerWindowsBackend for the gated backend.
+func (g *DesktopControlGate) ComputerWindows() bool { return windowsAvailable(g.backend) }
 func (g *DesktopControlGate) lock(ctx context.Context) error {
 	select {
 	case g.input <- struct{}{}:

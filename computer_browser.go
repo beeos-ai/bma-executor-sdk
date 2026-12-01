@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"time"
 )
 
@@ -260,25 +261,32 @@ func browserInputSchema() map[string]any {
 	}}
 }
 
-// localComputerAction gives older or native-only hosts their original schema.
+// localComputerAction is computer_action for the backend: with windows or
+// without (ComputerWindowsBackend), and without the browser input unless the
+// backend offers it.
 func localComputerAction(backend ComputerUseBackend) BrainTool {
-	if browserAvailable(backend) {
-		return acpComputerAction
+	base := acpNativeComputerAction
+	if windowsAvailable(backend) {
+		base = acpComputerAction
 	}
-	tool := acpComputerAction
-	tool.Parameters = make(map[string]any, len(acpComputerAction.Parameters))
-	for k, v := range acpComputerAction.Parameters {
+	if browserAvailable(backend) {
+		return base
+	}
+	tool := base
+	tool.Parameters = make(map[string]any, len(base.Parameters))
+	for k, v := range base.Parameters {
 		tool.Parameters[k] = v
 	}
-	source := acpComputerAction.Parameters["properties"].(map[string]any)
+	source := base.Parameters["properties"].(map[string]any)
 	properties := make(map[string]any, len(source))
 	for k, v := range source {
 		if k != "browser" {
 			properties[k] = v
 		}
 	}
-	actions := append([]string(nil), acpComputerActions...)
-	properties["action"] = map[string]any{"type": "string", "enum": append(actions, ComputerActionBatch)}
+	action := source["action"].(map[string]any)
+	properties["action"] = map[string]any{"type": "string", "enum": slices.DeleteFunc(slices.Clone(action["enum"].([]string)),
+		func(a string) bool { return a == ComputerActionBrowser })}
 	tool.Parameters["properties"] = properties
 	tool.Description = "Use the native desktop tools. " + tool.Description[len(browserActionDescription):]
 	return tool
