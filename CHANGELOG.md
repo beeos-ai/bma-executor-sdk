@@ -1,7 +1,8 @@
 # Changelog
 
-## 1.29.1
+## 1.30.0
 
+- Go: typed browser operations in `computer_action` (`action: "browser"`, `ComputerBrowserRequest`): a backend that implements `ComputerBrowserBackend` (`CuaDriver` does) offers page-scoped operations in a driver-owned temporary Chrome profile (no attach to the user's profile, no JavaScript, no raw CDP). `CoreOptions.AdvertiseBrowserUse` declares `capabilities.browser_use` (executor contract) only when set and the backend supports it; the local brain's `computer_action` describes and accepts `browser` only then.
 - Go: a write to a mounted read_write memory store that did not reach the platform (network loss, 404, 429, 5xx) is queued as a `SessionMemoryReport` (`rejected`, "was not saved") besides failing the close with `EIO`, so the model learns of it from `process.read` / `session_files.sync` even when a shell redirection ignores the `close` error and exits 0.
 
 ## 1.29.0
