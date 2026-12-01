@@ -147,7 +147,11 @@ func TestControlRPCDiagnosticNeverLogsCredentials(t *testing.T) {
 	p := DesktopControlCommand{SessionID: "private-session", MachineID: "private-machine", LeaseID: "private-lease", Identity: "private-identity", Epoch: 1, Action: "grant", InputKey: base64.RawURLEncoding.EncodeToString(make([]byte, 32)), ExpiresAtMS: time.Now().Add(31 * time.Second).UnixMilli()}
 	raw, _ := json.Marshal(p)
 	_, err = c.requestHandlers[DesktopControlMethod](context.Background(), raw)
-	requireControlRejection(t, err, ErrDesktopControl, "deadline_too_long")
+	// The refusal keeps its wire message and names the branch in data.reason.
+	var rpc *RPCError
+	if !errors.As(err, &rpc) || rpc.Message != ErrDesktopControl.Error() || rpc.Data == nil || rpc.Data.Reason != "deadline_too_long" {
+		t.Fatalf("rejection = %#v, want %s with data.reason deadline_too_long", err, ErrDesktopControl)
+	}
 	if len(logged) != 1 || logged[0].Level != LogWarn || logged[0].Err != nil {
 		t.Fatalf("unsafe or missing diagnostic: %#v", logged)
 	}
