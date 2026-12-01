@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.34.0
+
+- Go: `ProcessOptions.ConsentWait` declares how long `Launch` may hold a `process.start` for the consent of the person at the computer (for example a desktop app allowing a screen capture) as `capabilities.process.consent_wait_ms` (executor contract 2.15.0). The platform waits that much longer than its 30 s request timeout for the answer, so a start the person allows late is no longer an unknown outcome for the model. Zero (the default) declares nothing.
+- Contract snapshot: executor contract 2.15.0.
+
 ## 1.33.0
 
 - Go, TypeScript, Python: the control channel reads frames of up to 8 MiB (the platform's control frame limit in both directions, executor contract 2.14.0; Go read 4 MiB, TypeScript and Python 1 MiB) and every registration and `executor.capabilities.update` declares it as `capabilities.max_control_frame_bytes`. The platform sends an executor no frame larger than it declares (1 MiB when it declares nothing), so an agent whose tools and their schemas make a `turn.start` of several MiB starts its turns on this release; on an older one the turn ends at once with `turn_config_too_large`.

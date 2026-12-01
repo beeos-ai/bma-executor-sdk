@@ -204,6 +204,29 @@ func TestProcessCapabilityWithoutHooksRejectsTheirFields(t *testing.T) {
 	}
 }
 
+// A host whose Launch may wait for the person at the computer declares the
+// hold, so the platform waits that much longer for process.start.
+func TestProcessCapabilityDeclaresTheConsentWait(t *testing.T) {
+	core := newTestCore(t, CoreOptions{})
+	if err := core.Register(NewProcessCapability(core, ProcessOptions{ConsentWait: 40 * time.Second})); err != nil {
+		t.Fatal(err)
+	}
+	if got := core.Capabilities().Process.ConsentWaitMS; got != 40000 {
+		t.Fatalf("consent_wait_ms = %d, want 40000", got)
+	}
+	plain := newTestCore(t, CoreOptions{})
+	if err := plain.Register(NewProcessCapability(plain, ProcessOptions{})); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(plain.Capabilities().Process)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "consent_wait_ms") {
+		t.Fatalf("a host without a hold declares one: %s", raw)
+	}
+}
+
 func TestToolCallRejectedBeforeAck(t *testing.T) {
 	core := newTestCore(t, CoreOptions{})
 	b, _ := attachInProcess(t, core, "cloud", nil)
