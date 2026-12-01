@@ -28,7 +28,7 @@ type ScreenLiveCommand struct {
 	PublisherIdentity string `json:"publisher_identity,omitempty"`
 	ExpiresAtMS       int64  `json:"expires_at_ms"`
 	// TTLMS is the publisher's lease from when the command arrives (start,
-	// renew; contract 2.900.0). Use Deadline, not ExpiresAtMS.
+	// renew; contract 2.12.0). Use Deadline, not ExpiresAtMS.
 	TTLMS int64 `json:"ttl_ms,omitempty"`
 	// Width x Height is the desktop size the session asked for, on
 	// screen_live_start only; both are zero when the session left it to the machine.

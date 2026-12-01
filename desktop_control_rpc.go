@@ -19,7 +19,7 @@ type DesktopControlCommand struct {
 	Identity    string `json:"identity,omitempty"`
 	InputKey    string `json:"input_key,omitempty"`
 	ExpiresAtMS int64  `json:"expires_at_ms,omitempty"`
-	// TTLMS is the lease from when the command arrives (contract 2.900.0);
+	// TTLMS is the lease from when the command arrives (contract 2.12.0);
 	// it is timed on the monotonic clock and wins over ExpiresAtMS, which
 	// then only names the grant signed input packets carry.
 	TTLMS int64 `json:"ttl_ms,omitempty"`
@@ -88,7 +88,7 @@ func desktopControlLeaseEnd(p DesktopControlCommand, now time.Time) time.Time {
 }
 
 // desktopControlRPCError keeps the refusal's wire message and adds the
-// rejecting branch as data.reason (contract 2.900.0), so the platform sees why
+// rejecting branch as data.reason (contract 2.12.0), so the platform sees why
 // (deadline_too_long, controller_busy, stale_epoch...). The result is still
 // the rejection for errors.Is / errors.As.
 func desktopControlRPCError(err error) error {

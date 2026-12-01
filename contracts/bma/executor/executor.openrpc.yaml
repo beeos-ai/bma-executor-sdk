@@ -1,7 +1,7 @@
 openrpc: 1.2.6
 info:
   title: BMA Executor Protocol
-  version: 2.900.0
+  version: 2.12.0
   description: >-
     Machine-readable method catalog for bma.executor.v1 and bma.executor.v1.1, the outbound
     WebSocket + JSON-RPC 2.0 contract between a BMA harness and an executor. The prose lives in
@@ -217,7 +217,7 @@ methods:
             ttl_ms is present.
       - name: ttl_ms
         required: false
-        description: Contract 2.900.0. The publisher's lease, in milliseconds from when the command
+        description: Contract 2.12.0. The publisher's lease, in milliseconds from when the command
           arrives (start, renew). Wins over expires_at_ms.
         schema:
           type: integer
@@ -253,7 +253,7 @@ methods:
       never decreases within the executor process. release and handback drain the holder's input
       and release everything it holds before answering; handback lets the agent resume. The
       executor answers accepted only after the fence is in effect. A refusal carries data.reason
-      (contract 2.900.0), an open set: invalid_binding, deadline_expired, deadline_too_long,
+      (contract 2.12.0), an open set: invalid_binding, deadline_expired, deadline_too_long,
       recovery_required, gate_closed, stale_epoch, current_lease_mismatch, controller_busy,
       drain_failed, native_lease_refused, native_release_failed and similar.
     tags:
@@ -311,7 +311,7 @@ methods:
             Ignored when ttl_ms is present.
       - name: ttl_ms
         required: false
-        description: Contract 2.900.0. The input lease, in milliseconds from when the command arrives
+        description: Contract 2.12.0. The input lease, in milliseconds from when the command arrives
           (grant, renew). Wins over expires_at_ms.
         schema:
           type: integer
@@ -410,7 +410,7 @@ methods:
           $ref: schemas/executor.json#/$defs/SessionFilesStats
       - name: sent_at_ms
         required: false
-        description: Contract 2.900.0. The executor's wall clock when it sent the heartbeat (Unix
+        description: Contract 2.12.0. The executor's wall clock when it sent the heartbeat (Unix
           milliseconds). The harness compares it with its own clock to watch machine clock skew.
         schema:
           type: integer
