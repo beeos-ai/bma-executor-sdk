@@ -189,6 +189,13 @@ type ProcessOptions struct {
 	PackageInstaller PackageInstaller
 	// Launch runs before each new command process starts; see LaunchFunc.
 	Launch LaunchFunc
+	// ConsentWait is the longest Launch holds a process.start for the
+	// consent of the person at the computer (for example a desktop app
+	// allowing a screen capture) before it returns. It is declared as
+	// capabilities.process.consent_wait_ms, so the harness waits that much
+	// longer for the answer instead of ending the call as an unknown outcome.
+	// Zero: Launch never waits for a person.
+	ConsentWait time.Duration
 	// SessionFiles syncs each agent session's files below its root, which
 	// is advertised as capabilities.session_files.root; see SessionFiles.
 	SessionFiles *SessionFiles
@@ -209,7 +216,7 @@ func NewProcessCapability(core *Core, opts ProcessOptions) Capability {
 			capabilities.Process = &ProcessCapability{
 				Enabled: true, MaxProcesses: MaxProcessesPerSession, BufferBytes: ProcessBufferBytes,
 				PTY: ptySupported, FileTransfer: opts.FileTransfer != nil, GitCredentials: opts.GitCredentials != nil,
-				PackageInstall: opts.PackageInstaller != nil,
+				PackageInstall: opts.PackageInstaller != nil, ConsentWaitMS: opts.ConsentWait.Milliseconds(),
 			}
 			if opts.SessionFiles != nil {
 				capabilities.SessionFiles = &SessionFilesCapability{Root: opts.SessionFiles.Root(), Memory: true,
