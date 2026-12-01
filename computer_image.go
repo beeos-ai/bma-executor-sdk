@@ -12,19 +12,26 @@ import (
 	"math"
 )
 
-// Screenshot image limits. A screenshot (or zoom) larger than these is scaled
-// down before it reaches the model, and the model's coordinates are mapped
-// back with the same factor: providers either reject an oversized image
-// (Anthropic's computer use toolset) or downscale it themselves, and then the
-// model points into pixels the executor does not know about. 1568 px on the
-// long edge and about 1.15 megapixels is the limit every Claude model accepts
+// Screenshot image limits. A screenshot (or zoom) larger than the model's
+// limits is scaled down before it reaches the model, and the model's
+// coordinates are mapped back with the same factor: providers either reject
+// an oversized image (Anthropic's computer use toolset) or downscale it
+// themselves, and then the model points into pixels the executor does not
+// know about. A tool.call names its model's limits (image_limits, contract
+// 2.900.0: Claude 4.7 and later take 2576 px on the long edge and 4784 visual
+// tokens of 28x28 pixels); without them the executor uses 1568 px on the long
+// edge and about 1.15 megapixels, the limit every Claude model accepts
 // (Anthropic, computer use tool: "Size screenshots to fit image limits");
 // OpenAI's high detail fits a 2048 px square and then 768 px on the short
 // side, so the same image loses nothing there.
 const (
 	maxImageLongEdge = 1568
 	maxImagePixels   = 1_150_000
+	visualTokenPatch = 28
 )
+
+// defaultImageLimits are the limits of a call that names none.
+var defaultImageLimits = ImageLimits{MaxLongEdge: maxImageLongEdge, MaxPixels: maxImagePixels}
 
 // maxBatchSteps bounds the steps of one computer_action batch;
 // maxComputerDuration bounds hold_key / wait and the durations of one batch
@@ -34,28 +41,48 @@ const (
 	maxComputerDuration = 10.0
 )
 
-// imageScale is the factor that fits w x h into the image limits (at most 1).
-func imageScale(w, h int) float64 {
-	return min(1, float64(maxImageLongEdge)/float64(max(w, h)), math.Sqrt(maxImagePixels/float64(w*h)))
+// visualTokens are the visual tokens of a w x h image (Anthropic: ceil(w/28) x ceil(h/28)).
+func visualTokens(w, h int) int64 {
+	return int64((w+visualTokenPatch-1)/visualTokenPatch) * int64((h+visualTokenPatch-1)/visualTokenPatch)
 }
 
-// fitScreenshot scales the first image of an observation down to the image
-// limits and notes the scale for the model. scale is screen pixels per
-// screenshot pixel (1 when the image already fits or there is none).
-func fitScreenshot(blocks []ContentBlock) ([]ContentBlock, float64, error) {
+// imageScale is the factor that fits w x h into limits (at most 1). A zero
+// limit is none; a limits without a long edge is the default.
+func imageScale(w, h int, limits ImageLimits) float64 {
+	if limits.MaxLongEdge <= 0 {
+		limits = defaultImageLimits
+	}
+	scale := min(1, float64(limits.MaxLongEdge)/float64(max(w, h)))
+	if limits.MaxPixels > 0 {
+		scale = min(scale, math.Sqrt(float64(limits.MaxPixels)/float64(w*h)))
+	}
+	if t := limits.MaxVisualTokens; t > 0 {
+		scale = min(scale, math.Sqrt(float64(t*visualTokenPatch*visualTokenPatch)/float64(w*h)))
+		// ceil per side can still overshoot: shrink until the scaled size fits.
+		for scale > 0 && visualTokens(max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))) > t {
+			scale *= 0.99
+		}
+	}
+	return scale
+}
+
+// fitScreenshot scales the first image of an observation down to limits
+// and notes the scale for the model. scale is screen pixels per screenshot
+// pixel (1 when the image already fits or there is none).
+func fitScreenshot(blocks []ContentBlock, limits ImageLimits) ([]ContentBlock, float64, error) {
 	for i, block := range blocks {
 		if block.Type != ContentBlockTypeImage || block.Data == "" {
 			continue
 		}
 		cfg, _, err := image.DecodeConfig(base64.NewDecoder(base64.StdEncoding, bytes.NewReader([]byte(block.Data))))
-		if err != nil || cfg.Width < 1 || cfg.Height < 1 || imageScale(cfg.Width, cfg.Height) == 1 {
+		if err != nil || cfg.Width < 1 || cfg.Height < 1 || imageScale(cfg.Width, cfg.Height, limits) == 1 {
 			return blocks, 1, nil
 		}
 		src, mime, err := firstImage(blocks[i : i+1])
 		if err != nil {
 			return nil, 0, err
 		}
-		img, _ := fitImage(src)
+		img, _ := fitImage(src, limits)
 		out, err := encodeImage(img, mime)
 		if err != nil {
 			return nil, 0, err
@@ -73,10 +100,10 @@ func fitScreenshot(blocks []ContentBlock) ([]ContentBlock, float64, error) {
 	return blocks, 1, nil
 }
 
-// fitImage scales src down to the image limits; scale is the factor applied.
-func fitImage(src image.Image) (image.Image, float64) {
+// fitImage scales src down to limits; scale is the factor applied.
+func fitImage(src image.Image, limits ImageLimits) (image.Image, float64) {
 	b := src.Bounds()
-	scale := imageScale(b.Dx(), b.Dy())
+	scale := imageScale(b.Dx(), b.Dy(), limits)
 	if scale == 1 {
 		return src, 1
 	}

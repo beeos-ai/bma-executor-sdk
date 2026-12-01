@@ -1,7 +1,7 @@
 openrpc: 1.2.6
 info:
   title: BMA Executor Protocol
-  version: 2.10.0
+  version: 2.900.0
   description: >-
     Machine-readable method catalog for bma.executor.v1 and bma.executor.v1.1, the outbound
     WebSocket + JSON-RPC 2.0 contract between a BMA harness and an executor. The prose lives in
@@ -791,6 +791,13 @@ methods:
         required: false
         schema:
           $ref: schemas/tool.json#/$defs/ToolPermission
+      - name: image_limits
+        required: false
+        description: Contract 2.900.0. computer_observe and computer_action only. The image limits of the
+          model the result goes to; the executor fits screenshots and zooms to them instead of its default
+          (1568 px long edge, 1,150,000 pixels). An executor that does not know it uses its default.
+        schema:
+          $ref: schemas/tool.json#/$defs/ImageLimits
     result:
       name: Ack
       schema:

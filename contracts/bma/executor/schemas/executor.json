@@ -431,6 +431,10 @@
         "browser_use": {
           "type": "boolean",
           "description": "Typed browser operations in computer_action with action browser and ComputerBrowserRequest. Requires computer_use. Absent or false means this executor only offers native computer operations."
+        },
+        "computer_windows": {
+          "type": "boolean",
+          "description": "Contract 2.900.0. The computer use backend sees windows: computer_observe lists the screen's windows and observes one window (pid and window_id) with its accessibility tree, computer_action targets one window and runs open_app and menu. Requires computer_use. Absent or false: screenshots and screen coordinates only (an X11 desktop), so the platform's tool descriptions promise no windows."
         }
       },
       "required": [],
