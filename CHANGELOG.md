@@ -2,7 +2,7 @@
 
 ## 1.31.0
 
-- Go: computer use screenshots fit the model's image limits (executor contract 2.900.0, `tool.call` `image_limits`): a call that names them (Claude 4.7 and later: 2576 px on the long edge and 4784 visual tokens of 28x28 pixels) is fitted to them, others keep 1568 px / 1.15 MP. Zooms, batch screenshots and browser screenshots alike; coordinates map back with the same factor.
+- Go: computer use screenshots fit the model's image limits (executor contract 2.11.0, `tool.call` `image_limits`): a call that names them (Claude 4.7 and later: 2576 px on the long edge and 4784 visual tokens of 28x28 pixels) is fitted to them, others keep 1568 px / 1.15 MP. Zooms, batch screenshots and browser screenshots alike; coordinates map back with the same factor.
 - Go: a single `computer_action` (not `clipboard_read`, `clipboard_write` or `browser`) whose result has no image ends with a screenshot of its target taken after a 1 s settle (none for `wait`), so the model sees the outcome without another `computer_observe`. A failed screenshot is reported in the text; the action still succeeded.
 - Go: `ComputerWindowsBackend`: a backend that sees windows (the Cua driver; `DesktopControlGate` passes it on) makes the executor declare `capabilities.computer_windows`; a wrapping host implements it to keep it. A local brain's computer use tools describe windows, `open_app` and `menu` only on such a backend.
 - Go: a local brain's `computer_observe` / `computer_action` inputs are generated from the contract (`computer_tools_gen.go`, `open_app`/`menu` with `app`/`menu_path` are now contract actions, `ComputerActionOpenApp` and `ComputerActionMenu` generated); `computer_observe` defaults to `allow` (no effect on the desktop), `computer_action` stays `ask`.
