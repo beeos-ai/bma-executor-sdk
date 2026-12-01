@@ -52,7 +52,7 @@ const (
 	// maxFrameBytes is the largest frame the client reads, declared as
 	// capabilities.max_control_frame_bytes (contract 2.14.0: 8 MiB, the
 	// platform's limit in both directions).
-	maxFrameBytes           = 8 << 20
+	maxFrameBytes = 8 << 20
 	// maxRefusedRegistrations is how many registrations in a row the
 	// platform may refuse before the client gives up (ErrRegistrationRefused).
 	maxRefusedRegistrations = 3
