@@ -2,7 +2,7 @@ asyncapi: 3.0.0
 id: https://contracts.beeos.ai/executor.asyncapi
 info:
   title: BMA Executor Protocol channels
-  version: 2.901.0
+  version: 2.14.0
   description: "WebSocket channels for bma.executor.v1 and bma.executor.v1.1. The control channel carries JSON-RPC 2.0 requests, notifications, and responses. The mcp channel carries raw MCP JSON-RPC with no BMA wrapper. PTY bytes travel on per-attach outbound host sockets (subprotocol bma.terminal.v1), not on these channels. Contract 1.4.0 adds the platform tools endpoint (x-bma-platform-tools): the HTTP MCP endpoint a brain on one machine calls to run its tools on the session's hands machine."
   license:
     name: Apache-2.0
@@ -71,7 +71,7 @@ channels:
       machine: /v1/machines/{machine_id}/channel?channel=control
       environment: /v1/environments/{environment_id}/channel?channel=control
       legacy: /v1/executors/channel?channel=control
-    description: "Addresses: GET /v1/machines/{machine_id}/channel (machine-scoped) or GET /v1/environments/{environment_id}/channel (environment-scoped); address below is the deprecated legacy alias. Subprotocol bma.executor.v1.1 or bma.executor.v1; the server selects one and executor.register.protocol must equal it. Max control frame: 8 MiB UTF-8 in both directions (contract 2.901.0; 1 MiB before); the harness sends an executor no frame larger than its capabilities.max_control_frame_bytes (1 MiB when absent). Close codes: 4001 token expired, 4003 unsupported protocol, 4004 replaced, 4005 drained."
+    description: "Addresses: GET /v1/machines/{machine_id}/channel (machine-scoped) or GET /v1/environments/{environment_id}/channel (environment-scoped); address below is the deprecated legacy alias. Subprotocol bma.executor.v1.1 or bma.executor.v1; the server selects one and executor.register.protocol must equal it. Max control frame: 8 MiB UTF-8 in both directions (contract 2.14.0; 1 MiB before); the harness sends an executor no frame larger than its capabilities.max_control_frame_bytes (1 MiB when absent). Close codes: 4001 token expired, 4003 unsupported protocol, 4004 replaced, 4005 drained."
     messages:
       screenStart:
         $ref: "#/components/messages/screenStart"
