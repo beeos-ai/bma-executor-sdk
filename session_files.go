@@ -85,7 +85,10 @@ type SessionFilesOptions struct {
 	// (the one CoreOptions.SessionRunAs gives the session): <Root>/<session>
 	// is then the executor's, group RunAs.GID, 0750, so only that identity
 	// reaches the session's files, and outputs is RunAs's, 0700; mounts
-	// answer only that identity (and root). Unix only.
+	// answer only that identity (and root). An executor whose sessions all
+	// run as the machine's one workload user (CoreOptions.RunAs, no
+	// SessionRunAs) returns that user for every session: the sessions and
+	// that user then share every session's files. Unix only.
 	RunAs func(sessionID string) (*RunAs, error)
 	OnLog func(LogEvent)
 	// Mounter, when set, mounts each session's uploads and memory stores
