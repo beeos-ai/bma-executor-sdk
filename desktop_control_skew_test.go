@@ -84,7 +84,7 @@ func TestDesktopControlRPCErrorCarriesReason(t *testing.T) {
 	err := desktopControlRPCError(rejectDesktopControl(ErrDesktopControl, "controller_busy", time.Now(), time.Now()))
 	var rpc *RPCError
 	if !errors.As(err, &rpc) || rpc.Code != CodeInternalError || rpc.Message != "desktop_control_not_current" ||
-		rpc.Data == nil || rpc.Data.Reason != "controller_busy" {
+		rpc.Data == nil || rpc.Data.Reason != "controller_busy" || !errors.Is(err, ErrDesktopControl) {
 		t.Fatalf("refusal = %#v", err)
 	}
 	err = desktopControlRPCError(rejectDesktopControl(ErrDesktopInputUnknown, "native_release_failed", time.Now(), time.Now()))

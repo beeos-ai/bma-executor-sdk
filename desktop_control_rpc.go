@@ -89,11 +89,22 @@ func desktopControlLeaseEnd(p DesktopControlCommand, now time.Time) time.Time {
 
 // desktopControlRPCError keeps the refusal's wire message and adds the
 // rejecting branch as data.reason (contract 2.900.0), so the platform sees why
-// (deadline_too_long, controller_busy, stale_epoch...).
+// (deadline_too_long, controller_busy, stale_epoch...). The result is still
+// the rejection for errors.Is / errors.As.
 func desktopControlRPCError(err error) error {
 	var rejected *desktopControlRejection
 	if !errors.As(err, &rejected) {
 		return err
 	}
-	return &RPCError{Code: CodeInternalError, Message: err.Error(), Data: &JSONRPCErrorData{Reason: rejected.reason}}
+	return desktopControlRefusal{cause: err,
+		rpc: &RPCError{Code: CodeInternalError, Message: err.Error(), Data: &JSONRPCErrorData{Reason: rejected.reason}}}
 }
+
+// desktopControlRefusal is a rejection answered as rpc.
+type desktopControlRefusal struct {
+	cause error
+	rpc   *RPCError
+}
+
+func (e desktopControlRefusal) Error() string   { return e.cause.Error() }
+func (e desktopControlRefusal) Unwrap() []error { return []error{e.rpc, e.cause} }
