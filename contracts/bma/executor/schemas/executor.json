@@ -162,7 +162,7 @@
         "consent_wait_ms": {
           "type": "integer",
           "minimum": 1,
-          "description": "Contract 2.901.0. The longest this executor holds a process.start for the consent of the person at the computer (for example its desktop app allowing a screen capture) before it starts or refuses the process. The harness waits that much longer than its request timeout (30 s) for the process.start answer, at most 600000 ms more. Absent: the executor answers process.start without such a hold."
+          "description": "Contract 2.15.0. The longest this executor holds a process.start for the consent of the person at the computer (for example its desktop app allowing a screen capture) before it starts or refuses the process. The harness waits that much longer than its request timeout (30 s) for the process.start answer, at most 600000 ms more. Absent: the executor answers process.start without such a hold."
         }
       },
       "required": [
