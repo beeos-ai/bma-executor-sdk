@@ -1,15 +1,15 @@
 {
   "source_repository": "beeos-ai/beeos-managed-agents",
-  "source_commit": "99f4f82742bf4167575173e4271a7f60c8f75ad8",
+  "source_commit": "b92e0f486abdca82b2f74156c874673dedf24f3b",
   "protocols": [
     "bma.executor.v1",
     "bma.executor.v1.1"
   ],
-  "contract_version": "2.11.0",
+  "contract_version": "2.900.0",
   "contract": {
-    "contracts/bma/executor/examples/conformance.json": "9c5e558ad4d4f30a567c95910167be5580f78fbb1dbdd71b430861d6cc577234",
-    "contracts/bma/executor/executor.asyncapi.yaml": "b5a4d0f45fbd01e130cca80c96e34fad478017e4243428369e0aaacea3b53e76",
-    "contracts/bma/executor/executor.openrpc.yaml": "a28ccc44a3274ea7f06302869cbbe9c321265ab56cdbd71a1e8c78ccc1a5d34f",
+    "contracts/bma/executor/examples/conformance.json": "db8c18dfb2a4a07809071245457e55670d377bbc636daf97324b42dd4b3539ea",
+    "contracts/bma/executor/executor.asyncapi.yaml": "f85ca353a935e74d73403df516c6f14e100e9da69e253455e9326e19d486d662",
+    "contracts/bma/executor/executor.openrpc.yaml": "eebce2d3b21a35e7f0f33662dc98b332078fff35551c6d1d5331d844440c1a13",
     "contracts/bma/executor/schemas/agent.json": "67629a9547cb9e1ce0fb51b89c4b011f28c8718d945eadfe9d4ddf338924d649",
     "contracts/bma/executor/schemas/common.json": "7b46ba4f86e9d62fa29094fbfcf71f2b030a2f0189266324292ef9b41828e983",
     "contracts/bma/executor/schemas/desktop.json": "82d62739b07c6a42df779a90d3f17c97a464bc57f3b9428a98498a2b6cf2cb03",
@@ -23,9 +23,9 @@
     "contracts/bma/executor/schemas/workspace.json": "2cfdaf9e0aaed2289b48edc18cef3aab2269db98ad2cc361251ddac9c7422a35"
   },
   "generated": {
-    "computer_tools_gen.go": "db7aa2425ed62a7f0e01bf357d28f3493fb7e17eeabc1c4a23325397c52d3544",
-    "generated.go": "e5800a1a84dbb3418124c79dc547c2311d710adbea991cc753c45572af4b00e6",
-    "python/src/bma_executor_sdk/generated.py": "f99134ba17c7b59801207a60b8678d92744179963d6f1618f80afc6df077e771",
-    "typescript/src/generated/executor.ts": "f2009372a515fffad308d3de6b9ab63cd4810d3b7fec90b0dbe35b4eb2e45ab5"
+    "computer_tools_gen.go": "a84a2e694b034a4c4118daefa7c367f2dd03fbcef0498a31b3ad67d20a2e6936",
+    "generated.go": "0d626f916c7e65a1ea7528689885f75017a96b33bebd228495096a68b89a66cc",
+    "python/src/bma_executor_sdk/generated.py": "1d64e1f3e1aab422102b623f57c226c625da3ceae2f6f97ad0c7c994d7ad8f3a",
+    "typescript/src/generated/executor.ts": "426f4022ce9274d7c00137388ff85a55f302f67aa3665f25f5c769c5f2450c1f"
   }
 }

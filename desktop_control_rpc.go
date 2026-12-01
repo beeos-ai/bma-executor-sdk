@@ -19,6 +19,10 @@ type DesktopControlCommand struct {
 	Identity    string `json:"identity,omitempty"`
 	InputKey    string `json:"input_key,omitempty"`
 	ExpiresAtMS int64  `json:"expires_at_ms,omitempty"`
+	// TTLMS is the lease from when the command arrives (contract 2.900.0);
+	// it is timed on the monotonic clock and wins over ExpiresAtMS, which
+	// then only names the grant signed input packets carry.
+	TTLMS int64 `json:"ttl_ms,omitempty"`
 }
 type DesktopInputMessage struct {
 	Epoch    uint64            `json:"epoch"`
@@ -57,7 +61,7 @@ func (c *Client) ServeDesktopControl(g *DesktopControlGate) error {
 			if e != nil || len(key) != 32 {
 				return nil, ErrDesktopControl
 			}
-			err = g.grant(ctx, p.Epoch, p.LeaseID, p.Identity, time.UnixMilli(p.ExpiresAtMS), key, p.SessionID)
+			err = g.grantUntil(ctx, p.Epoch, p.LeaseID, p.Identity, desktopControlLeaseEnd(p, time.Now()), p.ExpiresAtMS, key, p.SessionID)
 		case "release", "handback":
 			err = g.Release(ctx, p.Epoch, p.LeaseID, p.Action == "handback")
 		default:
@@ -65,9 +69,31 @@ func (c *Client) ServeDesktopControl(g *DesktopControlGate) error {
 		}
 		if err != nil {
 			c.log(LogWarn, desktopControlDiagnostic(p.Action, err), nil)
-			return nil, err
+			return nil, desktopControlRPCError(err)
 		}
 		return map[string]bool{"accepted": true}, nil
 	})
 	return nil
+}
+
+// desktopControlLeaseEnd is where the lease of a grant or renew that arrived
+// at now ends on this executor: TTLMS after now on the monotonic clock, so a
+// machine clock that drifted cannot refuse it; without TTLMS (an older
+// platform) ExpiresAtMS on the wall clock.
+func desktopControlLeaseEnd(p DesktopControlCommand, now time.Time) time.Time {
+	if p.TTLMS > 0 {
+		return now.Add(time.Duration(p.TTLMS) * time.Millisecond)
+	}
+	return time.UnixMilli(p.ExpiresAtMS)
+}
+
+// desktopControlRPCError keeps the refusal's wire message and adds the
+// rejecting branch as data.reason (contract 2.900.0), so the platform sees why
+// (deadline_too_long, controller_busy, stale_epoch...).
+func desktopControlRPCError(err error) error {
+	var rejected *desktopControlRejection
+	if !errors.As(err, &rejected) {
+		return err
+	}
+	return &RPCError{Code: CodeInternalError, Message: err.Error(), Data: &JSONRPCErrorData{Reason: rejected.reason}}
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.32.0
+
+- Go: `screen.control` grant/renew and `screen.live` start/renew read `ttl_ms` (executor contract 2.900.0): the lease runs `ttl_ms` from when the command arrives on the monotonic clock, so a machine whose wall clock drifted keeps human control (before, a clock 2 s behind the platform refused every grant with `deadline_too_long`). `expires_at_ms` stays the platform-clock deadline that signed input packets name; `DesktopControlGate.SignedInput` checks a packet's expiry against the grant's and against the platform time derived from the remaining monotonic lease, never the machine's wall clock. Without `ttl_ms` (an older platform) the wall-clock deadline applies as before. `ScreenLiveCommand.Deadline(now)` gives a screen host the lease end the same way.
+- Go: a refused `screen.control` keeps its message (`desktop_control_not_current`, `desktop_input_outcome_unknown`, …) and names the rejecting branch in `data.reason` (`deadline_too_long`, `controller_busy`, `stale_epoch`, …).
+- Go: `executor.heartbeat` carries `sent_at_ms`, the executor's wall clock, for the platform's clock skew metric.
+
 ## 1.31.0
 
 - Go: computer use screenshots fit the model's image limits (executor contract 2.11.0, `tool.call` `image_limits`): a call that names them (Claude 4.7 and later: 2576 px on the long edge and 4784 visual tokens of 28x28 pixels) is fitted to them, others keep 1568 px / 1.15 MP. Zooms, batch screenshots and browser screenshots alike; coordinates map back with the same factor.

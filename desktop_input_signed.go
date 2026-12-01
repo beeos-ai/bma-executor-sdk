@@ -52,9 +52,14 @@ func (g *DesktopControlGate) SignedInput(ctx context.Context, identity string, r
 	}
 	g.mu.Lock()
 	key := append([]byte(nil), g.key...)
-	until := g.until
+	until, granted := g.until, g.grantExpiresMS
 	g.mu.Unlock()
-	if len(key) != ed25519.PublicKeySize || !bytes.Equal(key, p.Grant.InputKey) || p.Grant.Holder != identity || p.Grant.Generation != 1 || p.Grant.ExpiresAt > uint64(until.UnixMilli()) || p.Grant.ExpiresAt <= uint64(time.Now().UnixMilli()) {
+	// The packet's expiry is on the platform's clock: it may not pass the
+	// current grant's, and must still lie ahead of the platform's now, which
+	// is that deadline less the lease left on this executor's monotonic clock
+	// (never this machine's wall clock, which may drift).
+	platformNow := granted - time.Until(until).Milliseconds()
+	if len(key) != ed25519.PublicKeySize || !bytes.Equal(key, p.Grant.InputKey) || p.Grant.Holder != identity || p.Grant.Generation != 1 || int64(p.Grant.ExpiresAt) > granted || int64(p.Grant.ExpiresAt) <= platformNow {
 		return ErrDesktopControl
 	}
 	payload, err := desktopInputPayload(p, key)

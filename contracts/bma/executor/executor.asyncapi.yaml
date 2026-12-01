@@ -2,7 +2,7 @@ asyncapi: 3.0.0
 id: https://contracts.beeos.ai/executor.asyncapi
 info:
   title: BMA Executor Protocol channels
-  version: 2.11.0
+  version: 2.900.0
   description: "WebSocket channels for bma.executor.v1 and bma.executor.v1.1. The control channel carries JSON-RPC 2.0 requests, notifications, and responses. The mcp channel carries raw MCP JSON-RPC with no BMA wrapper. PTY bytes travel on per-attach outbound host sockets (subprotocol bma.terminal.v1), not on these channels. Contract 1.4.0 adds the platform tools endpoint (x-bma-platform-tools): the HTTP MCP endpoint a brain on one machine calls to run its tools on the session's hands machine."
   license:
     name: Apache-2.0
@@ -608,7 +608,7 @@ components:
       name: screen.live
       title: screen.live
       summary: Publish, renew or stop the machine's live screen in the SFU.
-      description: "The platform's command to the screen publisher of a machine (desktop-relay.md §5; ADR-0080). screen_live_start: join room at url with token as publisher_identity and publish one SCREEN_SHARE video track; answer published=true only once the track is published. screen_live_renew: extend the publisher's local lease to expires_at_ms. screen_live_stop: unpublish and leave the room. The publisher stops on its own when the local lease passes without a renew. A start for the same session_id and generation is idempotent; a start with a higher generation replaces the current publication. width and height (start only, both or neither) are the size the session asked for; a physical screen keeps its own size. The token must never be logged. The publisher receives the holder's signed input as SFU data (bma.input.v1) and hands it to the executor's control gate; it holds no input authority itself. An executor declares at most one of display.screen_live and display.native_webrtc."
+      description: "The platform's command to the screen publisher of a machine (desktop-relay.md §5; ADR-0080). screen_live_start: join room at url with token as publisher_identity and publish one SCREEN_SHARE video track; answer published=true only once the track is published. screen_live_renew: extend the publisher's local lease. screen_live_stop: unpublish and leave the room. The publisher stops on its own when the local lease passes without a renew. The lease is ttl_ms from when the command arrives, timed on the executor's monotonic clock; a command with ttl_ms never compares expires_at_ms with the executor's wall clock (machine clocks drift). expires_at_ms is only for executors that do not read ttl_ms. A start for the same session_id and generation is idempotent; a start with a higher generation replaces the current publication. width and height (start only, both or neither) are the size the session asked for; a physical screen keeps its own size. The token must never be logged. The publisher receives the holder's signed input as SFU data (bma.input.v1) and hands it to the executor's control gate; it holds no input authority itself. An executor declares at most one of display.screen_live and display.native_webrtc."
       contentType: application/json
       payload:
         type: object
@@ -659,7 +659,12 @@ components:
               expires_at_ms:
                 type: integer
                 x-go-type: int64
-                description: The publisher's local lease deadline (Unix milliseconds).
+                description: The lease deadline on the platform's clock (Unix milliseconds). Ignored when ttl_ms is present.
+              ttl_ms:
+                type: integer
+                minimum: 1
+                maximum: 60000
+                x-go-type: int64
               width:
                 type: integer
                 x-go-type: int32
@@ -688,7 +693,7 @@ components:
       name: screen.control
       title: screen.control
       summary: Grant, renew, release or hand back a human's input lease on the live screen.
-      description: The executor's input fence for screen live sessions (rewrite-realtime.md §1.2). grant and renew admit only signed input (desktop-relay.md §5b) from identity, signed with input_key (32-byte Ed25519 public key, base64url without padding), under epoch and lease_id until expires_at_ms, and refuse the agent's input meanwhile; epoch never decreases within the executor process. release and handback drain the holder's input and release everything it holds before answering; handback lets the agent resume. The executor answers accepted only after the fence is in effect.
+      description: "The executor's input fence for screen live sessions (rewrite-realtime.md §1.2). grant and renew admit only signed input (desktop-relay.md §5b) from identity, signed with input_key (32-byte Ed25519 public key, base64url without padding), under epoch and lease_id for ttl_ms from when the command arrives (timed on the executor's monotonic clock; without ttl_ms until expires_at_ms on the executor's wall clock), and refuse the agent's input meanwhile; epoch never decreases within the executor process. release and handback drain the holder's input and release everything it holds before answering; handback lets the agent resume. The executor answers accepted only after the fence is in effect. A refusal carries data.reason (contract 2.900.0), an open set: invalid_binding, deadline_expired, deadline_too_long, recovery_required, gate_closed, stale_epoch, current_lease_mismatch, controller_busy, drain_failed, native_lease_refused, native_release_failed and similar."
       contentType: application/json
       payload:
         type: object
@@ -731,6 +736,12 @@ components:
                 description: The holder's Ed25519 public key, base64url (grant, renew).
               expires_at_ms:
                 type: integer
+                x-go-type: int64
+                description: The lease deadline on the platform's clock (Unix milliseconds, grant, renew). Ignored when ttl_ms is present.
+              ttl_ms:
+                type: integer
+                minimum: 1
+                maximum: 30000
                 x-go-type: int64
             required:
               - session_id
@@ -826,6 +837,9 @@ components:
                 $ref: schemas/common.json#/$defs/ExecutorLoad
               session_files:
                 $ref: schemas/executor.json#/$defs/SessionFilesStats
+              sent_at_ms:
+                type: integer
+                x-go-type: int64
             required:
               - connection_id
               - active_sessions
