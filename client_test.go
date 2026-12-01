@@ -140,6 +140,10 @@ func runExecutorServer(ctx context.Context, ws *websocket.Conn) error {
 	if registerParams.Protocol != ProtocolV11 || registerParams.EnvironmentID != "env_test" {
 		return errString("unexpected register params")
 	}
+	// The client declares the 8 MiB control frame it reads (contract 2.14.0).
+	if registerParams.Capabilities.MaxControlFrameBytes != 8<<20 {
+		return errString("register capabilities.max_control_frame_bytes is not 8 MiB")
+	}
 	if err := write(rpcSuccessEnvelope{
 		JSONRPC: "2.0",
 		ID:      *register.ID,
@@ -160,7 +164,7 @@ func runExecutorServer(ctx context.Context, ws *websocket.Conn) error {
 		SessionID:  "sess_test",
 		ToolCallID: "toolu_test",
 		Tool:       ToolNameBash,
-		Input:      NewToolInput(ToolInput{Command: "true"}),
+		Input:      NewToolInput(ToolInput{Command: "true #" + strings.Repeat("x", 6<<20)}), // a ~6 MiB frame
 	})
 	if err != nil {
 		return err

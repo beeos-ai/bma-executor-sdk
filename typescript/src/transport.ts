@@ -9,8 +9,12 @@ import WebSocket from 'ws'
 import { NotConnectedError } from './errors.js'
 import { localSocketPath } from './local.js'
 
-/** Largest frame accepted on any transport (1 MiB), as in the Go SDK. */
-export const MAX_FRAME_BYTES = 1 << 20
+/**
+ * Largest frame accepted on any transport (8 MiB, the platform's control
+ * frame limit, contract 2.14.0), as in the Go SDK; declared as
+ * capabilities.max_control_frame_bytes.
+ */
+export const MAX_FRAME_BYTES = 8 << 20
 
 export interface ConnHandlers {
   message(frame: string): void

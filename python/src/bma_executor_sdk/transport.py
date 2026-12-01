@@ -39,7 +39,10 @@ CLOSE_REPLACED = 4004
 CLOSE_DRAINED = 4005
 TERMINAL_CLOSE_CODES = frozenset({CLOSE_UNSUPPORTED_PROTOCOL, CLOSE_REPLACED})
 
-MAX_FRAME_BYTES = 1 << 20
+# Largest frame accepted on any transport (8 MiB, the platform's control frame
+# limit, contract 2.14.0), as in the Go SDK; declared as
+# capabilities.max_control_frame_bytes.
+MAX_FRAME_BYTES = 8 << 20
 
 
 class ChannelClosed(Exception):

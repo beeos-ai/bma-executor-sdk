@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.33.0
+
+- Go, TypeScript, Python: the control channel reads frames of up to 8 MiB (the platform's control frame limit in both directions, executor contract 2.14.0; Go read 4 MiB, TypeScript and Python 1 MiB) and every registration and `executor.capabilities.update` declares it as `capabilities.max_control_frame_bytes`. The platform sends an executor no frame larger than it declares (1 MiB when it declares nothing), so an agent whose tools and their schemas make a `turn.start` of several MiB starts its turns on this release; on an older one the turn ends at once with `turn_config_too_large`.
+- Contract snapshot: executor contract 2.14.0 (2.13.0 included: `turn_config_too_large`, inputs by reference above the frame limit).
+
 ## 1.32.0
 
 - Go: `screen.control` grant/renew and `screen.live` start/renew read `ttl_ms` (executor contract 2.12.0): the lease runs `ttl_ms` from when the command arrives on the monotonic clock, so a machine whose wall clock drifted keeps human control (before, a clock 2 s behind the platform refused every grant with `deadline_too_long`). `expires_at_ms` stays the platform-clock deadline that signed input packets name; `DesktopControlGate.SignedInput` checks a packet's expiry against the grant's and against the platform time derived from the remaining monotonic lease, never the machine's wall clock. Without `ttl_ms` (an older platform) the wall-clock deadline applies as before. `ScreenLiveCommand.Deadline(now)` gives a screen host the lease end the same way.

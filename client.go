@@ -49,7 +49,10 @@ const (
 	defaultLeaseTTL         = time.Minute
 	maxTrackedToolResults   = 8192
 	maxToolResultRetryDelay = 10 * time.Second
-	maxFrameBytes           = 4 << 20
+	// maxFrameBytes is the largest frame the client reads, declared as
+	// capabilities.max_control_frame_bytes (contract 2.14.0: 8 MiB, the
+	// platform's limit in both directions).
+	maxFrameBytes = 8 << 20
 	// maxRefusedRegistrations is how many registrations in a row the
 	// platform may refuse before the client gives up (ErrRegistrationRefused).
 	maxRefusedRegistrations = 3
@@ -629,6 +632,7 @@ func (c *Client) registeredCapabilities() Capabilities {
 	capabilities.Shell, capabilities.Files = &shell, &files
 	capabilities.ComputerUse = capabilities.ComputerUse && has(ToolNameComputerObserve) && has(ToolNameComputerAction)
 	capabilities.ComputerWindows = capabilities.ComputerWindows && capabilities.ComputerUse
+	capabilities.MaxControlFrameBytes = maxFrameBytes
 	return capabilities
 }
 
