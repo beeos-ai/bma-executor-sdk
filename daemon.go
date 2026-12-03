@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // ErrMachineTokenRequired is returned by the machine-token HTTP features
@@ -22,6 +24,9 @@ type DaemonHTTPError struct {
 	// Code and Message are BMA's error body when it sent one.
 	Code    string
 	Message string
+	// RetryAfter is the Retry-After the platform sent (whole seconds), zero
+	// when it sent none.
+	RetryAfter time.Duration
 }
 
 func (e *DaemonHTTPError) Error() string {
@@ -40,6 +45,58 @@ func (e *DaemonHTTPError) permanent() bool {
 		return false
 	}
 	return e.StatusCode >= 400 && e.StatusCode < 500
+}
+
+// retryable reports an answer the platform marks as transient: 529
+// (overloaded_error, for example process_anchors_unavailable while a
+// replica is replaced) and a 503 that names when to come back.
+func (e *DaemonHTTPError) retryable() bool {
+	return e.StatusCode == 529 || (e.StatusCode == http.StatusServiceUnavailable && e.RetryAfter > 0)
+}
+
+// The retry of an idempotent daemon GET (daemonJSON) on a retryable answer:
+// the wait is the platform's Retry-After, else a jittered backoff from
+// daemonRetryBase doubling up to daemonRetryMax, and the retries stop when
+// the next wait would end after daemonRetryBudget. Variables so tests can
+// shorten them.
+var (
+	daemonRetryBudget = 30 * time.Second
+	daemonRetryBase   = 500 * time.Millisecond
+	daemonRetryMax    = 5 * time.Second
+)
+
+// retryDaemonGET runs call until it succeeds, fails with something other
+// than a retryable daemon answer, or the retry budget is spent (then the
+// error says so and wraps the last answer).
+func (c *Client) retryDaemonGET(ctx context.Context, path string, call func() error) error {
+	started := time.Now()
+	backoff := daemonRetryBase
+	for attempt := 1; ; attempt++ {
+		err := call()
+		var status *DaemonHTTPError
+		if err == nil || !errors.As(err, &status) || !status.retryable() {
+			return err
+		}
+		wait := status.RetryAfter
+		if wait <= 0 {
+			wait = time.Duration(float64(backoff) * (0.5 + c.options.Random()*0.5))
+			if backoff *= 2; backoff > daemonRetryMax {
+				backoff = daemonRetryMax
+			}
+		}
+		if elapsed := time.Since(started); elapsed+wait > daemonRetryBudget {
+			return fmt.Errorf("bmaexecutor: %s is still unavailable after %d attempts over %s: %w",
+				path, attempt, elapsed.Round(time.Millisecond), err)
+		}
+		c.log(LogWarn, fmt.Sprintf("daemon GET %s answered %d (attempt %d), retrying in %s", path, status.StatusCode, attempt, wait), err)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 // maxDaemonErrorBytes bounds an error body read from the daemon API.
@@ -86,6 +143,9 @@ func (c *Client) daemonDo(ctx context.Context, method, path string, body io.Read
 	defer func() { _ = response.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(response.Body, maxDaemonErrorBytes))
 	status := &DaemonHTTPError{StatusCode: response.StatusCode}
+	if seconds, err := strconv.Atoi(strings.TrimSpace(response.Header.Get("Retry-After"))); err == nil && seconds > 0 {
+		status.RetryAfter = time.Duration(seconds) * time.Second
+	}
 	var apiErr struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
@@ -98,7 +158,6 @@ func (c *Client) daemonDo(ctx context.Context, method, path string, body io.Read
 	return nil, status
 }
 
-// daemonJSON GETs a daemon route and decodes at most limit bytes of JSON.
 // daemonPostJSON POSTs an empty body to path and decodes the JSON answer
 // (at most 4 KiB) into out.
 func (c *Client) daemonPostJSON(ctx context.Context, path string, out any) error {
@@ -113,7 +172,14 @@ func (c *Client) daemonPostJSON(ctx context.Context, path string, out any) error
 	return nil
 }
 
+// daemonJSON GETs a daemon route and decodes at most limit bytes of JSON. A
+// GET is idempotent, so a retryable answer is retried within
+// daemonRetryBudget (see retryDaemonGET).
 func (c *Client) daemonJSON(ctx context.Context, path string, limit int64, out any) error {
+	return c.retryDaemonGET(ctx, path, func() error { return c.daemonJSONOnce(ctx, path, limit, out) })
+}
+
+func (c *Client) daemonJSONOnce(ctx context.Context, path string, limit int64, out any) error {
 	response, err := c.daemonDo(ctx, http.MethodGet, path, nil, 0, http.Header{"Accept": {"application/json"}})
 	if err != nil {
 		return err
