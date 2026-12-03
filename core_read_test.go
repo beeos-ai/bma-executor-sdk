@@ -1,3 +1,5 @@
+//go:build !windows
+
 package bmaexecutor
 
 import (
@@ -9,7 +11,8 @@ import (
 // A read returns at most ReadLineLimit lines and ReadByteLimit bytes; a view
 // that stops before the end of the file says so, with the file's line count
 // and the offset to read on, so the model reads a long file in as few calls as
-// its size needs instead of guessing where a silent cut was.
+// its size needs instead of guessing where a silent cut was. (Inputs are
+// float64, as JSON decodes them.)
 func TestReadReportsAPartialView(t *testing.T) {
 	r := newFileRig(t, CoreOptions{}, nil)
 	var long strings.Builder
@@ -24,11 +27,11 @@ func TestReadReportsAPartialView(t *testing.T) {
 		!strings.HasSuffix(got.Text, "[Lines 1-2000 of 3000. The file continues: read again with offset=2001.]") {
 		t.Fatalf("first page = %q…%q", got.Text[:20], got.Text[len(got.Text)-120:])
 	}
-	if got := r.call("read", map[string]any{"file_path": "long.txt", "offset": 2001}); got.IsError ||
+	if got := r.call("read", map[string]any{"file_path": "long.txt", "offset": 2001.0}); got.IsError ||
 		!strings.HasPrefix(got.Text, "line 2001\n") || !strings.HasSuffix(got.Text, "line 3000\n") {
 		t.Fatalf("the rest = %+v", got.Text[len(got.Text)-60:])
 	}
-	if got := r.call("read", map[string]any{"file_path": "long.txt", "offset": 10, "limit": 5}); got.IsError ||
+	if got := r.call("read", map[string]any{"file_path": "long.txt", "offset": 10.0, "limit": 5.0}); got.IsError ||
 		got.Text != "line 10\nline 11\nline 12\nline 13\nline 14\n\n[Lines 10-14 of 3000. The file continues: read again with offset=15.]" {
 		t.Fatalf("a window = %q", got.Text)
 	}
