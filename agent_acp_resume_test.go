@@ -258,7 +258,7 @@ func TestACPAgentToolOfUnknownOutcomeIsNotRunAgain(t *testing.T) {
 	if _, err := ledger.begin("turn_u"); err != nil {
 		t.Fatal(err)
 	}
-	if err := ledger.update("call_r1", func(c *acpCallState) { c.Phase = acpPhaseStarted }); err != nil {
+	if err := ledger.update("turn_u", "call_r1", func(c *acpCallState) { c.Phase = acpPhaseStarted }); err != nil {
 		t.Fatal(err)
 	}
 	f.start(t, ctx, "sesn_u", "turn_u", "resume", func(p *TurnStartParams) { p.Metadata = map[string]string{"tool_policy": `{"bash":"allow"}`} })

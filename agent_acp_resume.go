@@ -78,6 +78,9 @@ type acpCallState struct {
 	// UseReported that the platform acknowledged that event.
 	Permission  string `json:"permission,omitempty"`
 	UseReported bool   `json:"use_reported,omitempty"`
+	// running is only in memory. A started call recovered from disk has an
+	// unknown outcome. A duplicate of a live call must not replace its result.
+	running bool
 }
 
 type acpLedger struct {
@@ -88,11 +91,12 @@ type acpLedger struct {
 }
 
 type acpLedgerState struct {
-	SessionID string                   `json:"session_id"`
-	TurnID    string                   `json:"turn_id"`
-	Inputs    map[string]bool          `json:"inputs,omitempty"`
-	Begun     map[string]bool          `json:"begun,omitempty"`
-	Calls     map[string]*acpCallState `json:"calls,omitempty"`
+	SessionID              string                   `json:"session_id"`
+	TurnID                 string                   `json:"turn_id"`
+	Inputs                 map[string]bool          `json:"inputs,omitempty"`
+	Begun                  map[string]bool          `json:"begun,omitempty"`
+	Calls                  map[string]*acpCallState `json:"calls,omitempty"`
+	BrowserExistingProfile bool                     `json:"browser_existing_profile,omitempty"`
 }
 
 func ledgerPath(stateDir, sessionID string) string {
@@ -181,10 +185,21 @@ func (l *acpLedger) saveLocked() error {
 	return os.Rename(tmp, l.path)
 }
 
-// update changes one call and saves.
-func (l *acpLedger) update(callID string, change func(*acpCallState)) error {
+var errACPStaleTurn = errors.New("the turn this tool call belongs to is over")
+
+// update changes one call only in the turn that owns it. Late tool results
+// and approvals must not write into a subsequent turn's ledger.
+func (l *acpLedger) update(turnID, callID string, change func(*acpCallState)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.state.TurnID != turnID {
+		return errACPStaleTurn
+	}
+	change(l.callLocked(callID))
+	return l.saveLocked()
+}
+
+func (l *acpLedger) callLocked(callID string) *acpCallState {
 	if l.state.Calls == nil {
 		l.state.Calls = map[string]*acpCallState{}
 	}
@@ -193,8 +208,7 @@ func (l *acpLedger) update(callID string, change func(*acpCallState)) error {
 		c = &acpCallState{Seq: len(l.state.Calls) + 1}
 		l.state.Calls[callID] = c
 	}
-	change(c)
-	return l.saveLocked()
+	return c
 }
 
 func (l *acpLedger) call(callID string) acpCallState {
@@ -214,10 +228,26 @@ func (l *acpLedger) sessionID() string {
 
 // decide records the platform's answer to a call's permission interaction and
 // what it was given for, so the gate can check that the call it runs is that one.
-func (l *acpLedger) decide(callID, decision, interactionID, toolName string, input map[string]any) error {
-	return l.update(callID, func(c *acpCallState) {
-		c.Decision, c.InteractionID, c.ToolName, c.InputHash = decision, interactionID, toolName, acpInputHash(input)
-	})
+func (l *acpLedger) decide(turnID, callID, decision, interactionID, toolName string, input map[string]any) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.state.TurnID != turnID {
+		return errACPStaleTurn
+	}
+	c := l.callLocked(callID)
+	if (c.ToolName != "" && c.ToolName != toolName) ||
+		(c.ToolUseID != "" && !matchesACPInputHash(input, acpInputHash(c.Input))) ||
+		(c.InputHash != "" && !matchesACPInputHash(input, c.InputHash)) {
+		return errors.New("the approval is for different tool input")
+	}
+	if c.Decision != "" {
+		if c.Decision != decision || c.InteractionID != interactionID {
+			return errors.New("this tool call already has a different approval")
+		}
+		return nil
+	}
+	c.Decision, c.InteractionID, c.ToolName, c.InputHash = decision, interactionID, toolName, acpInputHash(input)
+	return l.saveLocked()
 }
 
 // turnID is the turn the ledger belongs to.
@@ -225,6 +255,95 @@ func (l *acpLedger) turnID() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.state.TurnID
+}
+
+// browserMode reads or selects the existing profile for this exact turn.
+// Keep the in-memory fence even if saving fails, so a refusal to prepare the
+// selected profile cannot leave the current route free to use other tools.
+func (l *acpLedger) browserMode(turnID string, selectExisting bool) (selected, current bool, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.state.TurnID != turnID {
+		return false, false, nil
+	}
+	if selectExisting && !l.state.BrowserExistingProfile {
+		l.state.BrowserExistingProfile = true
+		return true, true, l.saveLocked()
+	}
+	return l.state.BrowserExistingProfile, true, nil
+}
+
+// savedCall returns an existing answer, if any, without replaying a tool.
+func (l *acpLedger) savedCall(turnID string, call RouteCall) (*RouteResult, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.state.TurnID != turnID {
+		return staleToolTurn(), nil
+	}
+	return l.savedCallLocked(call)
+}
+
+func (l *acpLedger) savedCallLocked(call RouteCall) (*RouteResult, error) {
+	c := l.state.Calls[call.ID]
+	if c == nil || c.Phase == "" {
+		return nil, nil
+	}
+	if (c.ToolName != "" && c.ToolName != call.Name) || (c.InputHash != "" && !matchesACPInputHash(call.Input, c.InputHash)) {
+		return refused("invalid_tool_input", "the tool call ID already belongs to different input"), nil
+	}
+	if c.Phase == acpPhaseDone {
+		outcome := c.Outcome
+		if outcome == "" {
+			outcome = RouteOutcomeExecuted
+		}
+		return &RouteResult{Outcome: outcome, Code: c.Code, Text: c.Text, IsError: c.IsError, Replayed: true}, nil
+	}
+	if c.running {
+		return &RouteResult{Outcome: RouteOutcomeUnknown, Code: "outcome_unknown", Text: "The original tool call is still running; this duplicate was not run.", IsError: true}, nil
+	}
+	text := "outcome_unknown: the tool call was started before the executor restarted; whether it took effect is unknown, so it was not run again."
+	c.Phase, c.Text, c.IsError, c.Outcome, c.Code = acpPhaseDone, text, true, RouteOutcomeUnknown, "outcome_unknown"
+	return &RouteResult{Outcome: RouteOutcomeUnknown, Code: "outcome_unknown", Text: text, IsError: true}, l.saveLocked()
+}
+
+// startCall atomically claims a call ID and orders it against selecting the
+// existing browser. Calls already claimed before that selection may finish.
+func (l *acpLedger) startCall(turnID string, call RouteCall, browserFallback bool) (*RouteResult, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.state.TurnID != turnID {
+		return staleToolTurn(), nil
+	}
+	if l.state.BrowserExistingProfile && browserFallback {
+		return existingBrowserScopeRefusal(), nil
+	}
+	if saved, err := l.savedCallLocked(call); saved != nil || err != nil {
+		return saved, err
+	}
+	c := l.callLocked(call.ID)
+	c.ToolName, c.InputHash, c.Phase = call.Name, acpInputHash(call.Input), acpPhaseStarted
+	if err := l.saveLocked(); err != nil {
+		return nil, err
+	}
+	c.running = true
+	return nil, nil
+}
+
+// rememberRefusal records an answer made before execution without replacing
+// a result or a live call that another delivery has already claimed.
+func (l *acpLedger) rememberRefusal(turnID string, call RouteCall, refusal *RouteResult) (*RouteResult, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.state.TurnID != turnID {
+		return staleToolTurn(), nil
+	}
+	if saved, err := l.savedCallLocked(call); saved != nil || err != nil {
+		return saved, err
+	}
+	c := l.callLocked(call.ID)
+	c.ToolName, c.InputHash = call.Name, acpInputHash(call.Input)
+	c.Phase, c.Text, c.IsError, c.Outcome, c.Code = acpPhaseDone, refusal.Text, true, refusal.Outcome, refusal.Code
+	return refusal, l.saveLocked()
 }
 
 func (l *acpLedger) inputDone(inputID string) bool {

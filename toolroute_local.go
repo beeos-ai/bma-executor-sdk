@@ -55,14 +55,15 @@ import (
 // A LocalToolRoute is bound to one turn of one session and is safe for
 // concurrent use. ACPAgent uses it for the turns whose hands are this machine.
 type LocalToolRoute struct {
-	core      *Core
-	sessionID string
-	turnID    string
-	ledger    *acpLedger
-	policy    map[string]string
-	ctx       context.Context
-	completed atomic.Bool
-	log       func(LogLevel, string, error)
+	core                 *Core
+	sessionID            string
+	turnID               string
+	ledger               *acpLedger
+	policy               map[string]string
+	ctx                  context.Context
+	completed            atomic.Bool
+	log                  func(LogLevel, string, error)
+	allowExistingProfile bool
 	// hook, set by tests only, runs at named points of tool execution; it may
 	// block until ctx ends to stand in for a crash there.
 	hook func(ctx context.Context, point string)
@@ -162,15 +163,16 @@ type localRouteConfig struct {
 	turnID    string
 	ledger    *acpLedger
 	// policy is the effective permission of every tool (acpEffectivePolicy).
-	policy map[string]string
-	ctx    context.Context
-	log    func(LogLevel, string, error)
-	hook   func(ctx context.Context, point string)
+	policy               map[string]string
+	ctx                  context.Context
+	log                  func(LogLevel, string, error)
+	hook                 func(ctx context.Context, point string)
+	allowExistingProfile bool
 }
 
 func newLocalToolRoute(c localRouteConfig) *LocalToolRoute {
 	return &LocalToolRoute{core: c.core, sessionID: c.sessionID, turnID: c.turnID, ledger: c.ledger, policy: c.policy,
-		ctx: c.ctx, log: c.log, hook: c.hook}
+		ctx: c.ctx, log: c.log, hook: c.hook, allowExistingProfile: c.allowExistingProfile}
 }
 
 // RecordApproval records the platform's answer to the permission interaction of
@@ -187,10 +189,13 @@ func (r *LocalToolRoute) RecordApproval(callID string, request InteractionReques
 	if answer.InteractionID != request.InteractionID {
 		return fmt.Errorf("bmaexecutor: the answer is for interaction %q, not %q", answer.InteractionID, request.InteractionID)
 	}
+	if request.InteractionID != ApprovalID(r.sessionID, r.turnID, callID) {
+		return errors.New("bmaexecutor: the approval is for another session, turn, or tool call")
+	}
 	if answer.Outcome != InteractionOutcomeAllow && answer.Outcome != InteractionOutcomeDeny {
 		return nil
 	}
-	return r.ledger.decide(callID, answer.Outcome, request.InteractionID, request.ToolName, request.ToolInput)
+	return r.ledger.decide(r.turnID, callID, answer.Outcome, request.InteractionID, request.ToolName, request.ToolInput)
 }
 
 // Complete says the turn ended without being canceled or running out of time.
@@ -213,7 +218,12 @@ func (r *LocalToolRoute) Call(ctx context.Context, c RouteCall) *RouteResult {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(r.ctx, cancel)()
-	return r.runOnce(ctx, c)
+	scope := localBrowserScope(c.Name, c.Input)
+	ctx, refusal := r.checkBrowserScope(ctx, scope)
+	if refusal != nil {
+		return refusal
+	}
+	return r.runOnce(ctx, c, scope)
 }
 
 // openLocal creates (or re-roots) the Core session of a local brain; it has
@@ -333,12 +343,119 @@ func acpInputHash(input map[string]any) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func matchesACPInputHash(input map[string]any, hash string) bool {
+	if acpInputHash(input) == hash {
+		return true
+	}
+	// A legacy approval may have hashed an omitted input as null. Its
+	// tool-use record reads it back as an empty object when resuming the call.
+	return len(input) == 0 && (acpInputHash(nil) == hash || acpInputHash(map[string]any{}) == hash)
+}
+
+const (
+	existingBrowserScopeCode          = "browser_existing_profile_only"
+	existingBrowserUnavailableCode    = "browser_existing_profile_unavailable"
+	existingBrowserUnavailableMessage = "Your signed-in Chrome is available only to an admitted agent on this computer."
+)
+
+type browserToolScope uint8
+
+const (
+	browserScopeOther browserToolScope = iota
+	browserScopeExistingPrepare
+	browserScopePage
+	browserScopeFallback
+)
+
+func localBrowserScope(tool string, input map[string]any) browserToolScope {
+	switch tool {
+	case ToolNameBash, ToolNameComputerObserve:
+		return browserScopeFallback
+	case ToolNameComputerAction:
+		method, mode := browserRouteInput(input)
+		if mode == BrowserModeExistingProfile {
+			return browserScopeExistingPrepare
+		}
+		switch method {
+		case "observe", "navigate", "click", "type", "select", "pointer":
+			return browserScopePage
+		}
+		return browserScopeFallback
+	default:
+		return browserScopeOther
+	}
+}
+
+// Decode the route the same way as Core so alternate JSON key casing cannot
+// make a browser prepare look like a different call at the routing boundary.
+func browserRouteInput(input map[string]any) (method, mode string) {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return "", ""
+	}
+	var call struct {
+		Action  string `json:"action"`
+		Browser struct {
+			Method json.RawMessage `json:"method"`
+			Mode   string          `json:"mode"`
+		} `json:"browser"`
+	}
+	if err := json.Unmarshal(raw, &call); err != nil || call.Action != ComputerActionBrowser {
+		return "", ""
+	}
+	_ = json.Unmarshal(call.Browser.Method, &method)
+	return method, call.Browser.Mode
+}
+
+func existingBrowserUnavailable() *RouteResult {
+	return refused(existingBrowserUnavailableCode, existingBrowserUnavailableMessage)
+}
+
+func existingBrowserScopeRefusal() *RouteResult {
+	return refused(existingBrowserScopeCode, "Use only the selected Chrome tab in this turn. If it is unavailable, tell the user.")
+}
+
+func staleToolTurn() *RouteResult { return refused("stale_turn", errACPStaleTurn.Error()) }
+
+// checkBrowserScope commits the requested browser route before preflight or
+// approval can refuse it. An independent browser or an unscoped desktop/shell
+// call cannot substitute for the selected browser in the same turn.
+func (r *LocalToolRoute) checkBrowserScope(ctx context.Context, scope browserToolScope) (context.Context, *RouteResult) {
+	if scope == browserScopeOther {
+		return ctx, nil
+	}
+	if r.ctx.Err() != nil {
+		return ctx, staleToolTurn()
+	}
+	if scope == browserScopeExistingPrepare && !r.allowExistingProfile {
+		return ctx, existingBrowserUnavailable()
+	}
+	selected, current, err := r.ledger.browserMode(r.turnID, scope == browserScopeExistingPrepare)
+	if !current {
+		return ctx, staleToolTurn()
+	}
+	if err != nil {
+		r.logf(LogWarn, "the browser selection could not be recorded: "+err.Error())
+		return ctx, refused("turn_state", "this turn's browser selection could not be saved")
+	}
+	if !selected {
+		return ctx, nil
+	}
+	if !r.allowExistingProfile {
+		return ctx, existingBrowserUnavailable()
+	}
+	if scope == browserScopeFallback {
+		return ctx, existingBrowserScopeRefusal()
+	}
+	return context.WithValue(ctx, localExistingBrowserKey{}, r.sessionID), nil
+}
+
 // gate is the executor's own check before a tool runs, the local copy of the
 // platform gateway's (ADR-0005): the brain is not trusted to have asked.
 // It returns nil when the call may run (see LocalToolRoute for the rules).
 func (r *LocalToolRoute) gate(c RouteCall) *RouteResult {
 	if r.ctx.Err() != nil || r.ledger.turnID() != r.turnID {
-		return refused("stale_turn", "the turn this tool call belongs to is over")
+		return staleToolTurn()
 	}
 	switch permission := r.policy[c.Name]; permission {
 	case "allow":
@@ -356,7 +473,7 @@ func (r *LocalToolRoute) gate(c RouteCall) *RouteResult {
 		return refused("approval_invalid", "the user did not approve this call")
 	case call.InteractionID != ApprovalID(r.sessionID, r.turnID, c.ID) || (c.ApprovalID != "" && c.ApprovalID != call.InteractionID):
 		return refused("approval_invalid", "the approval belongs to another session, turn or call")
-	case call.ToolName != c.Name || call.InputHash != acpInputHash(c.Input):
+	case call.ToolName != c.Name || !matchesACPInputHash(c.Input, call.InputHash):
 		return refused("approval_invalid", "the approval was given for another tool or input")
 	}
 	return nil
@@ -368,38 +485,33 @@ func (r *LocalToolRoute) gate(c RouteCall) *RouteResult {
 // start was recorded without a result has an unknown outcome and is not run
 // again. A call the gate refuses is not recorded: it did not run and may be
 // asked for again once approved.
-func (r *LocalToolRoute) runOnce(ctx context.Context, c RouteCall) *RouteResult {
+func (r *LocalToolRoute) runOnce(ctx context.Context, c RouteCall, scope browserToolScope) *RouteResult {
 	ledger := r.ledger
 	stateError := func(err error) *RouteResult {
 		return &RouteResult{Outcome: RouteOutcomeUnknown, Code: "turn_state", Text: "turn state: " + err.Error(), IsError: true}
 	}
-	switch call := ledger.call(c.ID); call.Phase {
-	case acpPhaseDone:
-		outcome := call.Outcome
-		if outcome == "" {
-			outcome = RouteOutcomeExecuted
-		}
-		return &RouteResult{Outcome: outcome, Code: call.Code, Text: call.Text, IsError: call.IsError, Replayed: true}
-	case acpPhaseStarted:
-		text := "outcome_unknown: the tool call was started before the executor restarted; whether it took effect is unknown, so it was not run again."
-		if err := ledger.update(c.ID, func(s *acpCallState) {
-			s.Phase, s.Text, s.IsError, s.Outcome, s.Code = acpPhaseDone, text, true, RouteOutcomeUnknown, "outcome_unknown"
-		}); err != nil {
+	recordRefusal := func(refusal *RouteResult) *RouteResult {
+		result, err := ledger.rememberRefusal(r.turnID, c, refusal)
+		if err != nil {
 			return stateError(err)
 		}
-		return &RouteResult{Outcome: RouteOutcomeUnknown, Code: "outcome_unknown", Text: text, IsError: true}
+		return result
+	}
+	if r.ctx.Err() != nil {
+		return staleToolTurn()
+	}
+	if result, err := ledger.savedCall(r.turnID, c); err != nil {
+		return stateError(err)
+	} else if result != nil {
+		return result
 	}
 	// A computer use call the turn refused before its approval (its checks
 	// or the host's preflighter) has no decision for the gate: its refusal
 	// is the answer, and nothing runs.
-	if checks, ok := ctx.Value(computerChecks{}).(computerChecks); ok && checks.Refusal != nil && r.core.hasComputerTool(c.Name) {
-		r.logf(LogWarn, fmt.Sprintf("tool call %s (%s) of session %s refused before its approval: %s", c.ID, c.Name, r.sessionID, checks.Refusal.Code))
-		if err := ledger.update(c.ID, func(s *acpCallState) {
-			s.Phase, s.Text, s.IsError, s.Outcome, s.Code = acpPhaseDone, checks.Refusal.Text, true, checks.Refusal.Outcome, checks.Refusal.Code
-		}); err != nil {
-			return stateError(err)
-		}
-		return checks.Refusal
+	computerCheckKey := computerRouteKey(ctx, c.ID, c.Name, c.Input)
+	if checks, ok := ctx.Value(computerCheckKey).(*RouteResult); ok && checks != nil && r.core.hasComputerTool(c.Name) {
+		r.logf(LogWarn, fmt.Sprintf("tool call %s (%s) of session %s refused before its approval: %s", c.ID, c.Name, r.sessionID, checks.Code))
+		return recordRefusal(checks)
 	}
 	if denied := r.gate(c); denied != nil {
 		r.logf(LogWarn, fmt.Sprintf("tool call %s (%s) of session %s refused: %s", c.ID, c.Name, r.sessionID, denied.Text))
@@ -419,12 +531,7 @@ func (r *LocalToolRoute) runOnce(ctx context.Context, c RouteCall) *RouteResult 
 		var refusal *RouteResult
 		if plan, refusal = r.prepareBash(ctx, c.ID, c.Input); refusal != nil {
 			r.logf(LogWarn, fmt.Sprintf("tool call %s (%s) of session %s refused by the launch hook: %s", c.ID, c.Name, r.sessionID, refusal.Text))
-			if err := ledger.update(c.ID, func(s *acpCallState) {
-				s.Phase, s.Text, s.IsError, s.Outcome, s.Code = acpPhaseDone, refusal.Text, true, refusal.Outcome, refusal.Code
-			}); err != nil {
-				return stateError(err)
-			}
-			return refusal
+			return recordRefusal(refusal)
 		}
 	}
 	// A file tool passes CoreOptions.FileAccess before it is marked started;
@@ -432,12 +539,7 @@ func (r *LocalToolRoute) runOnce(ctx context.Context, c RouteCall) *RouteResult 
 	ctx = withWriteApproval(ctx, c.Name)
 	if refusal := r.checkFileAccess(ctx, c); refusal != nil {
 		r.logf(LogWarn, fmt.Sprintf("tool call %s (%s) of session %s refused by the file access hook: %s", c.ID, c.Name, r.sessionID, refusal.Text))
-		if err := ledger.update(c.ID, func(s *acpCallState) {
-			s.Phase, s.Text, s.IsError, s.Outcome, s.Code = acpPhaseDone, refusal.Text, true, refusal.Outcome, refusal.Code
-		}); err != nil {
-			return stateError(err)
-		}
-		return refusal
+		return recordRefusal(refusal)
 	}
 	// A computer use call passes its checks and the host's preflighter
 	// before it is marked started (the turn already asked them before the
@@ -446,16 +548,22 @@ func (r *LocalToolRoute) runOnce(ctx context.Context, c RouteCall) *RouteResult 
 		var refusal *RouteResult
 		if ctx, refusal = r.checkComputer(ctx, c); refusal != nil {
 			r.logf(LogWarn, fmt.Sprintf("tool call %s (%s) of session %s refused before it ran: %s", c.ID, c.Name, r.sessionID, refusal.Code))
-			if err := ledger.update(c.ID, func(s *acpCallState) {
-				s.Phase, s.Text, s.IsError, s.Outcome, s.Code = acpPhaseDone, refusal.Text, true, refusal.Outcome, refusal.Code
-			}); err != nil {
-				return stateError(err)
-			}
-			return refusal
+			return recordRefusal(refusal)
 		}
 	}
-	if err := ledger.update(c.ID, func(s *acpCallState) { s.Phase = acpPhaseStarted }); err != nil {
+	if r.ctx.Err() != nil {
+		return staleToolTurn()
+	}
+	if ctx.Err() != nil {
+		return refused("canceled", "The tool call was cancelled.")
+	}
+	browserFallback := scope == browserScopeFallback || (scope == browserScopePage && !BrowserExistingProfileSelected(ctx))
+	result, err := ledger.startCall(r.turnID, c, browserFallback)
+	if err != nil {
 		return stateError(err)
+	}
+	if result != nil {
+		return result
 	}
 	var text string
 	var isError bool
@@ -469,8 +577,9 @@ func (r *LocalToolRoute) runOnce(ctx context.Context, c RouteCall) *RouteResult 
 	default:
 		text, isError = r.runTool(fileAccessChecked(ctx), c.ID, c.Name, c.Input)
 	}
-	if err := ledger.update(c.ID, func(s *acpCallState) {
+	if err := ledger.update(r.turnID, c.ID, func(s *acpCallState) {
 		s.Phase, s.Text, s.IsError, s.Outcome, s.Code = acpPhaseDone, text, isError, RouteOutcomeExecuted, ""
+		s.running = false
 	}); err != nil {
 		return stateError(err)
 	}
@@ -498,24 +607,15 @@ func (r *LocalToolRoute) checkFileAccess(ctx context.Context, c RouteCall) *Rout
 	return nil
 }
 
-// computerChecks carries the outcome of a computer use call's checks from the
-// turn's permission step to the route: Refusal nil means it passed.
-type computerChecks struct{ Refusal *RouteResult }
-
-// withComputerChecks marks ctx with a call's check outcome.
-func withComputerChecks(ctx context.Context, refusal *RouteResult) context.Context {
-	return context.WithValue(ctx, computerChecks{}, computerChecks{refusal})
-}
-
 // checkComputer returns a computer use call's refusal, or the ctx the call
 // runs with (marked checked, so Core does not ask the preflighter again).
 func (r *LocalToolRoute) checkComputer(ctx context.Context, c RouteCall) (context.Context, *RouteResult) {
-	checks, ok := ctx.Value(computerChecks{}).(computerChecks)
+	refusal, ok := ctx.Value(computerRouteKey(ctx, c.ID, c.Name, c.Input)).(*RouteResult)
 	if !ok {
-		checks.Refusal = r.core.computerCheck(ctx, coreKey{acpBrain, r.sessionID}, c.Name, c.Input)
+		refusal = r.core.computerCheck(ctx, coreKey{acpBrain, r.sessionID}, c.Name, c.Input)
 	}
-	if checks.Refusal != nil {
-		return ctx, checks.Refusal
+	if refusal != nil {
+		return ctx, refusal
 	}
 	return context.WithValue(ctx, computerCheckedKey{}, true), nil
 }

@@ -3,9 +3,11 @@ package bmaexecutor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +141,110 @@ func TestACPAgentRunsAnAllowedToolWithoutAsking(t *testing.T) {
 	}
 }
 
+func TestACPAgentCannotSwitchToolsAfterExistingBrowserIsRefused(t *testing.T) {
+	for _, script := range []string{"existing-browser-preflight", "existing-browser-denied"} {
+		t.Run(script, func(t *testing.T) {
+			ctx := testContext(t)
+			computer := &existingProfileComputer{}
+			if script == "existing-browser-preflight" {
+				computer.preflight = func(ComputerActionRequest) error {
+					return errors.New("browser_unavailable: Chrome is unavailable")
+				}
+			}
+			core, err := NewCore(CoreOptions{WorkRoot: filepath.Join(t.TempDir(), "work"), ComputerUse: computer})
+			noErr(t, err)
+			t.Cleanup(core.Close)
+			f := startACPFixture(t, ctx, ACPAgentOptions{Core: core})
+			f.start(t, ctx, "sesn_profile", "turn_1", script, func(p *TurnStartParams) {
+				p.Metadata = map[string]string{"tool_policy": `{"computer_action":"ask","computer_observe":"allow","bash":"allow"}`}
+			})
+			if script == "existing-browser-denied" {
+				f.platform.waitFor(t, "permission", func() bool { return len(f.platform.interactions) == 1 })
+				input := f.platform.interactions[0].ToolInput
+				if _, mode := browserRouteInput(input); mode != "" {
+					t.Fatalf("platform permission saw the private browser mode: %s", mode)
+				}
+				_, err := f.executor.RespondInteraction(ctx, InteractionResponseParams{
+					SessionID: "sesn_profile", InteractionID: f.platform.interactions[0].InteractionID, Outcome: InteractionOutcomeDeny,
+				})
+				noErr(t, err)
+			}
+			result := reported(t, f, "turn_1")
+			want := []string{existingBrowserScopeCode, existingBrowserScopeCode, existingBrowserScopeCode}
+			if script == "existing-browser-preflight" {
+				want = append([]string{"browser_unavailable: Chrome is unavailable"}, want...)
+			}
+			if !slices.Equal(result, want) {
+				t.Fatalf("results = %v, want %v", result, want)
+			}
+			if got := computer.seen(); got != "preflight" {
+				t.Fatalf("only the original preflight should reach the backend, got %q", got)
+			}
+			for _, event := range eventsOf(f.platform.snapshot(), "turn_1") {
+				if event.Type == AgentEventTypeAgentToolUse {
+					input, _ := eventJSON(t, event)["input"].(map[string]any)
+					if _, mode := browserRouteInput(input); mode != "" {
+						t.Fatalf("platform event saw the private browser mode: %s", mode)
+					}
+				}
+			}
+			assertNotRun(t, f, "sesn_profile", "fallback.txt")
+		})
+	}
+}
+
+type browserRouteComputer struct{ existingProfileComputer }
+
+func (c *browserRouteComputer) NeedsActionApproval(ctx context.Context, req ComputerActionRequest) bool {
+	return BrowserExistingProfileSelected(ctx) || req.Browser.URL != "https://example.test/"
+}
+
+func TestACPBrowserPreflightAndApprovalBelongToTheExactRoute(t *testing.T) {
+	const session = "browser_route"
+	computer := &browserRouteComputer{}
+	computer.preflight = func(req ComputerActionRequest) error {
+		if req.Browser.URL == "https://example.test/blocked" {
+			return NewReasonError(CodeForbidden, "browser_blocked", "this page needs a different grant")
+		}
+		return nil
+	}
+	core := newTestCore(t, CoreOptions{ComputerUse: computer})
+	noErr(t, core.openLocal(acpBrain, session, t.TempDir()))
+	turn := &acpTurn{
+		agent:          &BrainHost{opts: ACPAgentOptions{Core: core}},
+		turn:           &AgentTurn{session: &agentSession{id: session}},
+		local:          &LocalToolRoute{},
+		policy:         map[string]string{ToolNameComputerAction: "ask"},
+		hostAsk:        map[string]bool{ToolNameComputerAction: true},
+		hostAllowed:    map[computerRouteInput]bool{},
+		computerChecks: map[computerRouteInput]*RouteResult{},
+	}
+	action := func(url string) BrainCall {
+		return BrainCall{ID: "reused", Name: ToolNameComputerAction, Input: map[string]any{
+			"action": ComputerActionBrowser, "browser": map[string]any{"method": "navigate", "target_id": "target", "tab_id": "tab", "url": url},
+		}}
+	}
+	ctx := t.Context()
+	original := action("https://example.test/")
+	if result := turn.checkComputer(ctx, original); result != nil || !turn.hostAllows(ctx, session, original.ID, original.Name, original.Input) {
+		t.Fatalf("the original request should pass both checks: %+v", result)
+	}
+	changed := action("https://example.test/blocked")
+	if result := turn.checkComputer(ctx, changed); result == nil || result.Code != "browser_blocked" {
+		t.Fatalf("a different URL reused the earlier preflight: %+v", result)
+	}
+	if turn.hostAllows(ctx, session, changed.ID, changed.Name, changed.Input) {
+		t.Fatal("a different URL reused the earlier approval")
+	}
+	profile := context.WithValue(ctx, localExistingBrowserKey{}, session)
+	if result := turn.checkComputer(profile, original); result != nil {
+		t.Fatalf("routed preflight = %+v", result)
+	}
+	if turn.hostAllows(profile, session, original.ID, original.Name, original.Input) || computer.seen() != "preflight,preflight,preflight" {
+		t.Fatal("an existing-profile action reused the isolated route's checks")
+	}
+}
+
 func TestACPAgentRefusesAToolCallAfterItsTurnEnded(t *testing.T) {
 	f, ctx := gateFixture(t)
 	f.start(t, ctx, "sesn_g7", "turn_1", "late", func(p *TurnStartParams) {
@@ -175,7 +281,7 @@ func TestACPAgentToolGate(t *testing.T) {
 	f, ctx := gateFixture(t)
 	const turn = "turn_gt"
 	approved := func(l *acpLedger, sid, call, tool string, input map[string]any) {
-		noErr(t, l.update(call, func(c *acpCallState) {
+		noErr(t, l.update(turn, call, func(c *acpCallState) {
 			c.Decision, c.InteractionID, c.ToolName, c.InputHash = acpDecisionAllow, ApprovalID(sid, turn, call), tool, acpInputHash(input)
 		}))
 	}
@@ -208,7 +314,7 @@ func TestACPAgentToolGate(t *testing.T) {
 		{name: "approved under another interaction id", policy: map[string]string{"bash": "ask"}, call: "c", tool: "bash", input: bashInput,
 			setup: func(l *acpLedger, sid string) {
 				approved(l, sid, "c", "bash", bashInput)
-				noErr(t, l.update("c", func(c *acpCallState) { c.InteractionID = ApprovalID(sid, "turn_other", "c") }))
+				noErr(t, l.update(turn, "c", func(c *acpCallState) { c.InteractionID = ApprovalID(sid, "turn_other", "c") }))
 			}, want: "approval_invalid"},
 		{name: "an approval presented with no answer recorded", policy: map[string]string{"bash": "ask"}, call: "c", tool: "bash", input: bashInput,
 			presented: "appr_nothing", want: "approval_invalid"},
@@ -216,7 +322,7 @@ func TestACPAgentToolGate(t *testing.T) {
 			presented: "appr_other", setup: func(l *acpLedger, sid string) { approved(l, sid, "c", "bash", bashInput) }, want: "approval_invalid"},
 		{name: "denied by the user", policy: map[string]string{"bash": "ask"}, call: "c", tool: "bash", input: bashInput,
 			setup: func(l *acpLedger, sid string) {
-				noErr(t, l.update("c", func(c *acpCallState) { c.Decision = acpDecisionDeny }))
+				noErr(t, l.update(turn, "c", func(c *acpCallState) { c.Decision = acpDecisionDeny }))
 			}, want: "approval_invalid"},
 		{name: "a tool that was denied by policy needs no approval record", policy: map[string]string{"read": "deny"}, call: "c", tool: "read", input: map[string]any{}, want: "permission_denied"},
 		{name: "ledger of another turn", policy: map[string]string{"bash": "allow"}, ledger: "turn_newer", call: "c", tool: "bash", input: bashInput, want: "stale_turn"},

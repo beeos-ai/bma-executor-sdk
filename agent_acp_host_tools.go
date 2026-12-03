@@ -239,7 +239,7 @@ func (a *BrainHost) turnTools(config AgentTurnConfig, remote bool) ([]BrainTool,
 				Permission: cmp.Or(h.Permission, "ask")})
 		}
 		if !remote && a.opts.Core.opts.ComputerUse != nil {
-			tools = append(tools, localComputerObserve(a.opts.Core.opts.ComputerUse), localComputerAction(a.opts.Core.opts.ComputerUse))
+			tools = append(tools, localComputerObserve(a.opts.Core.opts.ComputerUse), localComputerAction(a.opts.Core.opts.ComputerUse, a.offersLocalBrowserProfile()))
 		}
 	}
 	if len(config.CustomTools) > 0 && !a.caps.CustomTools {
@@ -278,17 +278,30 @@ func (t *acpTurn) hostAllows(ctx context.Context, sessionID, callID, tool string
 	if core == nil || core.opts.ComputerUse == nil {
 		return false
 	}
+	key := computerRouteKey(ctx, callID, tool, input)
 	t.mu.Lock()
-	allowed, ok := t.hostAllowed[callID]
+	allowed, ok := t.hostAllowed[key]
 	t.mu.Unlock()
 	if ok {
 		return allowed
 	}
 	allowed = !core.computerNeedsApproval(ctx, sessionID, tool, input)
 	t.mu.Lock()
-	t.hostAllowed[callID] = allowed
+	t.hostAllowed[key] = allowed
 	t.mu.Unlock()
 	return allowed
+}
+
+// Host preflight and approval are valid for the exact tool input and browser
+// route that was checked, including when the brain reuses a call ID.
+type computerRouteInput struct {
+	callID, name, inputHash string
+	existingProfile         bool
+}
+
+func computerRouteKey(ctx context.Context, callID, name string, input map[string]any) computerRouteInput {
+	return computerRouteInput{callID: callID, name: name, inputHash: acpInputHash(input),
+		existingProfile: BrowserExistingProfileSelected(ctx)}
 }
 
 // checkComputer runs the checks and the host's ComputerUsePreflighter of a
@@ -303,17 +316,18 @@ func (t *acpTurn) checkComputer(ctx context.Context, call BrainCall) *RouteResul
 	if core == nil || !core.hasComputerTool(call.Name) {
 		return nil
 	}
+	key := computerRouteKey(ctx, call.ID, call.Name, call.Input)
 	t.mu.Lock()
-	checks, ok := t.computerChecks[call.ID]
+	refusal, ok := t.computerChecks[key]
 	t.mu.Unlock()
 	if ok {
-		return checks.Refusal
+		return refusal
 	}
-	checks.Refusal = core.computerCheck(ctx, coreKey{acpBrain, t.turn.SessionID()}, call.Name, call.Input)
+	refusal = core.computerCheck(ctx, coreKey{acpBrain, t.turn.SessionID()}, call.Name, call.Input)
 	t.mu.Lock()
-	t.computerChecks[call.ID] = checks
+	t.computerChecks[key] = refusal
 	t.mu.Unlock()
-	return checks.Refusal
+	return refusal
 }
 
 // hasCustomTool reports whether the turn's custom tools define name.

@@ -50,6 +50,28 @@ func TestPlatformToolRouteWire(t *testing.T) {
 	}
 }
 
+func TestPlatformToolRouteRefusesPrivateBrowserMode(t *testing.T) {
+	gw := newGateway(t, map[string]string{ToolNameComputerAction: "allow"})
+	route := newPlatformToolRoute(PlatformToolRouteOptions{SessionID: rigSession, Endpoint: gw.URL(), Token: "tok-1", TurnID: rigTurn})
+	for _, input := range []map[string]any{
+		{"action": ComputerActionBrowser, "browser": map[string]string{"method": "prepare", "mode": BrowserModeExistingProfile}},
+		{"Action": ComputerActionBrowser, "Browser": map[string]string{"Method": "prepare", "Mode": BrowserModeExistingProfile}},
+		{"action": ComputerActionBrowser, "browser": map[string]any{"method": 17, "mode": BrowserModeExistingProfile}},
+	} {
+		got := route.Call(t.Context(), RouteCall{ID: "private", Name: ToolNameComputerAction, Input: input})
+		wantRefused(t, got, existingBrowserUnavailableCode)
+	}
+	if requests := gw.Recorded(); len(requests) != 0 {
+		t.Fatalf("private profile request reached platform gateway: %v", requests)
+	}
+	input := map[string]any{"action": ComputerActionBrowser, "browser": map[string]any{"method": "prepare"}}
+	isolated := route.Call(t.Context(), RouteCall{ID: "isolated", Name: ToolNameComputerAction, Input: input})
+	requests := gw.Recorded()
+	if isolated.Outcome != RouteOutcomeExecuted || len(requests) == 0 || requests[len(requests)-1].Method != "tools/call" {
+		t.Fatalf("ordinary browser preparation did not reach the gateway: %+v", isolated)
+	}
+}
+
 func TestPlatformToolRouteReadsServerSentEvents(t *testing.T) {
 	gw := newGateway(t, map[string]string{"bash": "allow"})
 	gw.SetSSE(true)
