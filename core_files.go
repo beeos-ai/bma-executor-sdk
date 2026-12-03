@@ -194,32 +194,74 @@ func (c *Core) readPath(runAs *RunAs, p string, input ToolInput) (ToolResultPara
 	return result, err
 }
 
+// The read tool's page (as Claude Code's Read and Codex's read_file: 2000
+// lines by default): at most ReadLineLimit lines and ReadByteLimit bytes per
+// call. A view that ends before the file does closes with a note naming the
+// file's line count and the offset to read on; counting stops after
+// readCountBytes more bytes ("more than N lines").
+const (
+	ReadLineLimit  = 2000
+	ReadByteLimit  = 128 << 10
+	readCountBytes = 64 << 20
+)
+
 func (c *Core) readFrom(file io.Reader, input ToolInput) (ToolResultParams, error) {
-	offset, limit := int64(1), int64(-1)
+	offset, limit := int64(1), int64(ReadLineLimit)
 	if input.Offset > 0 {
 		offset = input.Offset
 	}
 	if input.Limit > 0 {
 		limit = input.Limit
 	}
-	out := &cappedBuffer{limit: c.opts.InlineResultBytes}
+	var out strings.Builder
+	last, total, counted := offset-1, int64(0), int64(0)
+	cut, cutLine, more := false, false, false
 	reader := bufio.NewReader(file)
-	for line := int64(1); limit != 0; line++ {
+	for {
 		text, err := reader.ReadString('\n')
-		if line >= offset && text != "" {
-			_, _ = out.Write([]byte(text))
-			if limit > 0 {
-				limit--
+		if text != "" {
+			total++
+			switch {
+			case cut:
+				if counted += int64(len(text)); counted > readCountBytes {
+					more = true
+				}
+			case total < offset:
+			case total-offset < limit && out.Len()+len(text) <= ReadByteLimit:
+				out.WriteString(text)
+				last = total
+			case out.Len() == 0:
+				// One line longer than the page: its start, marked as cut.
+				out.WriteString(strings.ToValidUTF8(text[:ReadByteLimit], ""))
+				last, cut, cutLine = total, true, true
+			default:
+				cut = true
 			}
 		}
-		if err == io.EOF {
+		if err == io.EOF || more {
 			break
 		}
 		if err != nil {
 			return ToolResultParams{}, err
 		}
 	}
-	return textResult(false, out.String()), nil
+	text := out.String()
+	if cut {
+		of := fmt.Sprintf("of %d", total)
+		if more {
+			of = fmt.Sprintf("of more than %d", total)
+		}
+		note := fmt.Sprintf("[Lines %d-%d %s. The file continues: read again with offset=%d.]", offset, last, of, last+1)
+		if cutLine {
+			note = fmt.Sprintf("[Line %d is longer than %d bytes and is shown cut; the file has %s lines. Read on with offset=%d.]",
+				last, ReadByteLimit, strings.TrimPrefix(of, "of "), last+1)
+		}
+		if !strings.HasSuffix(text, "\n") {
+			text += "\n"
+		}
+		text += "\n" + note
+	}
+	return textResult(false, text), nil
 }
 
 // withFileIdentity runs fn with the file identity runAs (a session's), or

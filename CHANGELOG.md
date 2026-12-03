@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.37.0
+
+- Core read: a page is at most 2000 lines (`ReadLineLimit`, as Claude Code's Read and Codex's read_file) and 128 KiB (`ReadByteLimit`, was the 48 KiB bash inline limit); a view that ends before the file closes with `[Lines a-b of N. The file continues: read again with offset=b+1.]` (a line longer than the page is shown cut and says so). Before, a file over 48 KiB was cut silently, and the model read it again and again in pieces.
+
 ## 1.36.0
 
 - Go: a daemon GET (the session files manifest a process start loads, the session context, the memory manifest) that the platform answers with a retryable `529` (for example `process_anchors_unavailable` while a replica is replaced) or a `503` with `Retry-After` is retried with a jittered backoff (the platform's `Retry-After` when it sent one) for at most 30 s in total. Before, the first answer failed the process start and reached the model as a tool error. When the budget runs out the error says `still unavailable after N attempts over …` and wraps the last answer; any other answer fails at once. `DaemonHTTPError.RetryAfter` carries the platform's `Retry-After`. Uploads and other writes are not retried. TypeScript and Python have no daemon file route and are unchanged.
