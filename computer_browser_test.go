@@ -1,11 +1,13 @@
 package bmaexecutor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,10 @@ import (
 type browserComputer struct{ recordingComputer }
 
 func (*browserComputer) BrowserAvailable() bool { return true }
+
+type existingProfileComputer struct{ browserComputer }
+
+func (*existingProfileComputer) BrowserExistingProfileAvailable() bool { return true }
 
 type browserImageComputer struct{ browserComputer }
 
@@ -111,6 +117,144 @@ func TestBrowserRegistrationIsExplicitAndBackwardCompatible(t *testing.T) {
 		raw, _ := json.Marshal(caps)
 		if !tc.want && strings.Contains(string(raw), `"browser_use"`) {
 			t.Fatal("old platform registration was changed without opting in")
+		}
+	}
+}
+
+func TestExistingProfileModeRequiresLocalDSHAndAdmittedBackend(t *testing.T) {
+	const localSession = "local_browser"
+	prepare := map[string]any{"method": "prepare", "mode": BrowserModeExistingProfile, "url": "https://example.com/login"}
+	input := func(browser map[string]any) map[string]any {
+		return map[string]any{"action": ComputerActionBrowser, "browser": browser}
+	}
+	backend := &existingProfileComputer{}
+	session, core := computerSession(t, CoreOptions{ComputerUse: backend})
+	if result := callComputer(t, session, ToolNameComputerAction, input(prepare)); !result.IsError || !strings.Contains(textOf(result), existingBrowserUnavailableCode) {
+		t.Fatalf("executor channel accepted the private prepare mode: %+v", result)
+	}
+	borrowed := context.WithValue(t.Context(), localExistingBrowserKey{}, "another-session")
+	if _, err := core.prepareComputer(borrowed, coreKey{acpBrain, localSession}, ToolNameComputerAction, mustJSON(t, input(prepare))); err == nil {
+		t.Fatal("another session's selection was accepted by the local executor")
+	}
+	newRoute := func(core *Core) *LocalToolRoute {
+		route, err := NewLocalToolRoute(LocalToolRouteOptions{Core: core, StateDir: t.TempDir(), Workspace: t.TempDir(), SessionID: localSession, TurnID: "turn_1",
+			ToolPolicy: map[string]string{ToolNameComputerAction: "allow"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return route
+	}
+	route := newRoute(core)
+	call := func(id string, browser map[string]any) *RouteResult {
+		return route.Call(t.Context(), RouteCall{ID: id, Name: ToolNameComputerAction, Input: input(browser)})
+	}
+	if result := call("generic", prepare); !result.IsError || result.Code != existingBrowserUnavailableCode {
+		t.Fatalf("generic local tool route accepted the private mode: %+v", result)
+	}
+	legacy := &browserComputer{}
+	legacyRoute := newRoute(newTestCore(t, CoreOptions{ComputerUse: legacy}))
+	legacyRoute.allowExistingProfile = true
+	if result := legacyRoute.Call(t.Context(), RouteCall{ID: "unsupported", Name: ToolNameComputerAction, Input: input(prepare)}); !result.IsError || result.Code != existingBrowserUnavailableCode || len(legacy.actions) != 0 {
+		t.Fatalf("existing profile reached an unsupported backend: %+v", result)
+	}
+	route.allowExistingProfile = true // The host sets this only for the local DSH adapter.
+	if result := call("admitted", prepare); result.IsError || len(backend.actions) != 1 || backend.actions[0].Browser.Mode != BrowserModeExistingProfile {
+		t.Fatalf("existing profile mode did not reach the admitted local backend: %+v", result)
+	}
+	for i, invalid := range []map[string]any{
+		{"method": "prepare", "mode": BrowserModeExistingProfile},
+		{"method": "prepare", "mode": BrowserModeExistingProfile, "url": "https://user:secret@example.com/"},
+		{"method": "prepare", "mode": BrowserModeExistingProfile, "url": "https://example.com/", "pid": 42, "window_id": 88},
+		{"method": "prepare", "mode": "isolated_named"},
+		{"method": "bind", "mode": BrowserModeExistingProfile, "pid": 42, "window_id": 88},
+	} {
+		if result := call(strconv.Itoa(i), invalid); !result.IsError {
+			t.Fatalf("invalid browser mode request was accepted: %v", invalid)
+		}
+	}
+	if len(backend.actions) != 1 {
+		t.Fatalf("invalid browser mode reached the backend: %+v", backend.actions)
+	}
+}
+
+func TestExistingProfileSchemaStaysOnLocalDSH(t *testing.T) {
+	backend := NewDesktopControlGate(&existingProfileComputer{}, nil)
+	core := &Core{opts: CoreOptions{ComputerUse: backend, AdvertiseBrowserUse: true}}
+	raw, _ := json.Marshal(core.Capabilities())
+	if !strings.Contains(string(raw), `"browser_use":true`) || strings.Contains(string(raw), `"browser_existing_profile"`) {
+		t.Fatalf("existing profile leaked into executor registration: %s", raw)
+	}
+	standard := localComputerAction(backend, false)
+	hostTools := []HostTool{{Name: standard.Name, Description: standard.Description, InputSchema: standard.Parameters}}
+	for _, tc := range []struct {
+		adapter BrainAdapter
+		backend ComputerUseBackend
+		remote  bool
+		want    bool
+	}{
+		{newDSHAdapter(), backend, false, true},
+		{newDSHAdapter(), &browserComputer{}, false, false},
+		{newDSHAdapter(), backend, true, false},
+		{NewCodexAppServerAdapter(), backend, false, false},
+	} {
+		core := &Core{opts: CoreOptions{ComputerUse: tc.backend}}
+		host := &BrainHost{adapter: tc.adapter, opts: ACPAgentOptions{Core: core}, caps: BrainCapabilities{HostTools: true}}
+		config := AgentTurnConfig{}
+		if tc.remote {
+			config.HostTools = hostTools
+		}
+		tools, err := host.turnTools(config, tc.remote)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tool BrainTool
+		for _, candidate := range tools {
+			if candidate.Name == ToolNameComputerAction {
+				tool = candidate
+			}
+		}
+		raw, _ := json.Marshal(tool.Parameters)
+		if tool.Name == "" || strings.Contains(string(raw), `"existing_profile"`) != tc.want || strings.Contains(tool.Description, "explicitly asks") != tc.want {
+			t.Fatalf("unexpected existing profile tool: %s %s", tool.Description, raw)
+		}
+		if strings.Contains(tool.Description, "this browser mode is unavailable") == tc.want {
+			t.Fatalf("unexpected guidance for signed-in Chrome: %s", tool.Description)
+		}
+	}
+}
+
+func TestBrowserDriverRefusesExistingProfileWithoutCallingDriver(t *testing.T) {
+	driver, logPath, err := fakeCua(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driver.Browser(t.Context(), "task", BrowserRequest{
+		Method: "prepare", Mode: BrowserModeExistingProfile, URL: "https://example.com",
+	}); err == nil {
+		t.Fatal("the generic browser driver accepted the existing profile")
+	}
+	raw, err := os.ReadFile(logPath)
+	if err != nil || !bytes.Equal(raw, initial) {
+		t.Fatalf("the generic browser driver made an unexpected call: %q, %v", raw, err)
+	}
+}
+
+func TestBrowserStructuredRefusalsPreserveMutationUncertainty(t *testing.T) {
+	for _, tc := range []struct {
+		code     string
+		rejected bool
+	}{{"browser_ref_stale", true}, {"browser_origin_outside_scope", true}, {"browser_input_incomplete", false}, {"browser_consent_revoked", false}} {
+		err := browserDriverRefusal("browser_type", map[string]any{
+			"status":  "refused",
+			"refusal": map[string]any{"code": tc.code, "message": "personal page details"},
+		})
+		var driverError *CuaDriverError
+		if !errors.As(err, &driverError) || driverError.Code != tc.code || strings.Contains(err.Error(), "personal page details") || errors.Is(err, ErrComputerActionRejected) != tc.rejected {
+			t.Fatalf("incorrect structured classification for %s: %v", tc.code, err)
 		}
 	}
 }

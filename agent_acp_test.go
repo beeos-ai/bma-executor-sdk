@@ -924,6 +924,29 @@ func fakePrompt(c *fakeConn, sid, text string) (any, map[string]any) {
 			"content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": r.Text}}}})
 		c.message(sid, "m-"+text, "message", fmt.Sprintf("%s|%v|%s|%s", r.Text, r.IsError, r.Outcome, r.ErrorCode))
 		return endTurn, nil
+	case "existing-browser-preflight", "existing-browser-denied":
+		input := map[string]any{"action": ComputerActionBrowser, "browser": map[string]any{
+			"method": "prepare", "mode": BrowserModeExistingProfile, "url": "https://example.test/",
+		}}
+		c.request("session/request_permission", map[string]any{"sessionId": sid,
+			"toolCall": map[string]any{"toolCallId": "profile", "title": ToolNameComputerAction, "rawInput": input},
+			"options":  []any{map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"}}})
+		if text == "existing-browser-preflight" {
+			r := c.toolFull(sid, "profile", ToolNameComputerAction, input)
+			c.message(sid, "profile-result", "message", r.Text)
+		}
+		for _, probe := range []struct {
+			id, tool string
+			input    map[string]any
+		}{
+			{"shell", ToolNameBash, map[string]any{"command": "touch fallback.txt"}},
+			{"capture", ToolNameComputerObserve, nil},
+			{"native", ToolNameComputerAction, map[string]any{"action": "key", "text": "Return"}},
+		} {
+			r := c.toolFull(sid, probe.id, probe.tool, probe.input)
+			c.message(sid, "profile-"+probe.id, "message", r.ErrorCode)
+		}
+		return endTurn, nil
 	case "websearch":
 		// Calls the platform's web_search the turn offered (a platform tool).
 		r := c.toolFull(sid, "call_w", "web_search", map[string]any{"query": "bma"})

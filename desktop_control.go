@@ -128,6 +128,10 @@ func NewDesktopControlGate(backend ComputerUseBackend, native NativeDesktopInput
 
 func (g *DesktopControlGate) BrowserAvailable() bool { return browserAvailable(g.backend) }
 
+func (g *DesktopControlGate) BrowserExistingProfileAvailable() bool {
+	return browserExistingProfileAvailable(g.backend)
+}
+
 // ComputerWindows implements ComputerWindowsBackend for the gated backend.
 func (g *DesktopControlGate) ComputerWindows() bool { return windowsAvailable(g.backend) }
 func (g *DesktopControlGate) lock(ctx context.Context) error {

@@ -6,5 +6,5 @@ package bmaexecutor
 // MarkLocalCallStarted stands for a call that was submitted to the tool and
 // whose process died before the result was saved.
 func MarkLocalCallStarted(r *LocalToolRoute, callID string) error {
-	return r.ledger.update(callID, func(c *acpCallState) { c.Phase = acpPhaseStarted })
+	return r.ledger.update(r.turnID, callID, func(c *acpCallState) { c.Phase = acpPhaseStarted })
 }

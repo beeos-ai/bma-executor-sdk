@@ -276,7 +276,7 @@ func (c *Core) computerNeedsApproval(ctx context.Context, sessionID, tool string
 	if err != nil {
 		return true
 	}
-	call, err := c.prepareComputer(coreKey{acpBrain, sessionID}, tool, payload)
+	call, err := c.prepareComputer(ctx, coreKey{acpBrain, sessionID}, tool, payload)
 	if err != nil {
 		return true
 	}
@@ -376,7 +376,7 @@ func isErrorCode(s string) bool {
 
 // prepareComputer checks a call's input and its coordinate frame and returns
 // the request for it, with the session's frame filled in.
-func (c *Core) prepareComputer(key coreKey, tool string, raw []byte) (computerCall, error) {
+func (c *Core) prepareComputer(ctx context.Context, key coreKey, tool string, raw []byte) (computerCall, error) {
 	var input computerInput
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &input); err != nil {
@@ -401,8 +401,18 @@ func (c *Core) prepareComputer(key coreKey, tool string, raw []byte) (computerCa
 		}
 		return call, nil
 	}
-	if input.Action == ComputerActionBrowser && !browserAvailable(c.opts.ComputerUse) {
-		return computerCall{}, errors.New("browser operations are unavailable on this executor")
+	if input.Action == ComputerActionBrowser {
+		if !browserAvailable(c.opts.ComputerUse) {
+			return computerCall{}, errors.New("browser operations are unavailable on this executor")
+		}
+		if browser := input.Browser; browser != nil && browser.Mode != "" {
+			if key.brain != acpBrain {
+				return computerCall{}, &computerRefusal{existingBrowserUnavailableCode, existingBrowserUnavailableMessage}
+			}
+			if browser.Mode == BrowserModeExistingProfile && !c.allowsExistingBrowser(ctx, key.session) {
+				return computerCall{}, &computerRefusal{existingBrowserUnavailableCode, existingBrowserUnavailableMessage}
+			}
+		}
 	}
 	if input.Action != ComputerActionBatch {
 		if input.Actions != nil {
@@ -528,7 +538,7 @@ func (c *Core) computerCheck(ctx context.Context, key coreKey, tool string, inpu
 	if err != nil {
 		return refused("invalid_tool_input", err.Error())
 	}
-	call, err := c.prepareComputer(key, tool, raw)
+	call, err := c.prepareComputer(ctx, key, tool, raw)
 	if err == nil {
 		err = c.preflightComputer(ctx, call)
 	}
@@ -543,7 +553,7 @@ func (c *Core) computerCheck(ctx context.Context, key coreKey, tool string, inpu
 }
 
 func (c *Core) computerTool(ctx context.Context, key coreKey, params ToolCallParams) (ToolResultParams, error) {
-	call, err := c.prepareComputer(key, params.Tool, params.Input)
+	call, err := c.prepareComputer(ctx, key, params.Tool, params.Input)
 	if err != nil {
 		return ToolResultParams{}, err
 	}
@@ -1044,7 +1054,11 @@ func NewCuaDriver(ctx context.Context, opts CuaDriverOptions) (*CuaDriver, error
 // call runs one tool. With screenshot set the driver writes the response's
 // image there; the JSON result is returned.
 func (d *CuaDriver) call(ctx context.Context, tool string, args map[string]any, screenshot string) (map[string]any, error) {
-	return d.run(ctx, tool, args, screenshot, ComputerActionRequest{})
+	result, err := d.run(ctx, tool, args, screenshot, ComputerActionRequest{})
+	if err == nil {
+		err = browserDriverRefusal(tool, result)
+	}
+	return result, err
 }
 
 // callAction runs one tool of an action: a structured failure's advice

@@ -51,6 +51,9 @@ func newDSHAdapter() *dshAdapter {
 	return &dshAdapter{convs: map[string]*dshConv{}}
 }
 
+// localBrowserProfile marks the adapter with the local Chrome tool extension.
+func (*dshAdapter) localBrowserProfile() {}
+
 type dshAdapter struct {
 	env   BrainEnv
 	proxy *acpModelProxy

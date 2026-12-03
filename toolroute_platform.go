@@ -267,6 +267,11 @@ func (r *PlatformToolRoute) Call(ctx context.Context, c RouteCall) *RouteResult 
 	if c.ID == "" || c.Name == "" {
 		return refused("invalid_tool_input", "a tool call needs an ID (its idempotency identity) and a Name")
 	}
+	if c.Name == ToolNameComputerAction {
+		if _, mode := browserRouteInput(c.Input); mode != "" {
+			return existingBrowserUnavailable()
+		}
+	}
 	var lost *RouteResult // the first answer that left the call's fate open
 	deadline := time.Now().Add(platformRetryWindow)
 	delay := platformRetryBase

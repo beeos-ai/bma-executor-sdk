@@ -410,12 +410,12 @@ type acpTurn struct {
 	hostAsk map[string]bool
 	// custom are the turn's custom tools (agent.custom_tool_use, never approved).
 	custom map[string]bool
-	// hostAllowed is the ComputerUseApprover's answer per call id, asked
+	// hostAllowed is the ComputerUseApprover's answer for the exact request, asked
 	// once so the tool_use event and the permission request agree.
-	hostAllowed map[string]bool
+	hostAllowed map[computerRouteInput]bool
 	// computerChecks is the outcome of each computer use call's checks and
 	// preflight, run before its approval and handed to its execution.
-	computerChecks map[string]computerChecks
+	computerChecks map[computerRouteInput]*RouteResult
 	// effort is the turn's thinking level ("" for none).
 	effort string
 	// model is the turn's model (CoreOptions.ComputerVision is asked about it).
@@ -812,7 +812,7 @@ func (a *BrainHost) RunTurn(ctx context.Context, turn *AgentTurn) error {
 	}
 	policy := acpCapPolicy(withTurnTools(effective, plan.tools), a.opts.ToolPolicy)
 	a.mu.Lock()
-	t := &acpTurn{agent: a, turn: turn, ctx: ctx, ledger: ledger, route: route, turnID: params.TurnID, policy: policy, hostAsk: hostAsk, custom: custom, hostAllowed: map[string]bool{}, computerChecks: map[string]computerChecks{}, effort: plan.effort, model: plan.model,
+	t := &acpTurn{agent: a, turn: turn, ctx: ctx, ledger: ledger, route: route, turnID: params.TurnID, policy: policy, hostAsk: hostAsk, custom: custom, hostAllowed: map[computerRouteInput]bool{}, computerChecks: map[computerRouteInput]*RouteResult{}, effort: plan.effort, model: plan.model,
 		messages: map[string]string{}, index: map[string]int64{}, tools: map[string]string{}, questions: map[string]string{}}
 	t.platform = platform
 	if slices.ContainsFunc(plan.tools, func(t BrainTool) bool { return t.Platform }) {
@@ -822,7 +822,7 @@ func (a *BrainHost) RunTurn(ctx context.Context, turn *AgentTurn) error {
 		t.toolRoute = remoteRoute(ledger)
 	} else {
 		t.local = newLocalToolRoute(localRouteConfig{core: a.opts.Core, sessionID: params.SessionID, turnID: params.TurnID, ledger: ledger,
-			policy: t.policy, ctx: ctx, log: a.log, hook: a.hook})
+			policy: t.policy, ctx: ctx, log: a.log, hook: a.hook, allowExistingProfile: a.offersLocalBrowserProfile()})
 		t.toolRoute = t.local
 	}
 	s.turn = t
@@ -1274,7 +1274,28 @@ func (t *acpTurn) customCall(name string) bool {
 	return t.custom[name] || name == ToolNameAskUserQuestion
 }
 
+func (a *BrainHost) offersLocalBrowserProfile() bool {
+	_, ok := a.adapter.(interface{ localBrowserProfile() })
+	return ok
+}
+
+func (t *acpTurn) checkBrowserRoute(ctx context.Context, call BrainCall) (context.Context, *RouteResult) {
+	scope := localBrowserScope(call.Name, call.Input)
+	if t.local != nil && !t.platform[call.Name] && !t.customCall(call.Name) {
+		return t.local.checkBrowserScope(ctx, scope)
+	}
+	if scope == browserScopeExistingPrepare {
+		return ctx, existingBrowserUnavailable()
+	}
+	return ctx, nil
+}
+
 func (t *acpTurn) ToolUse(call BrainCall, permission string) {
+	ctx, refusal := t.checkBrowserRoute(t.ctx, call)
+	if refusal != nil {
+		t.toolUse(call.ID, call.Name, call.Input, "deny")
+		return
+	}
 	if t.customCall(call.Name) {
 		return
 	}
@@ -1283,9 +1304,9 @@ func (t *acpTurn) ToolUse(call BrainCall, permission string) {
 	}
 	undecided := t.ledger.call(call.ID).Decision == ""
 	switch {
-	case permission != "deny" && undecided && t.checkComputer(t.ctx, call) != nil:
+	case permission != "deny" && undecided && t.checkComputer(ctx, call) != nil:
 		permission = "allow" // refused before its approval (Permission)
-	case permission == "ask" && undecided && t.hostAllows(t.ctx, t.turn.SessionID(), call.ID, call.Name, call.Input):
+	case permission == "ask" && undecided && t.hostAllows(ctx, t.turn.SessionID(), call.ID, call.Name, call.Input):
 		permission = "allow"
 	}
 	t.toolUse(call.ID, call.Name, call.Input, permission)
@@ -1300,7 +1321,7 @@ func (t *acpTurn) ToolResult(callID string, content []ContentBlock, isError bool
 		return
 	}
 	_ = t.turn.emitAcked(toolResultEvent{Type: AgentEventTypeAgentToolResult, ToolUseID: toolUseID, Content: content, IsError: isError}, func() {
-		if err := t.ledger.update(callID, func(c *acpCallState) { c.Reported = true }); err != nil {
+		if err := t.ledger.update(t.turnID, callID, func(c *acpCallState) { c.Reported = true }); err != nil {
 			t.agent.log(LogWarn, "turn state: tool result of "+callID+" acknowledged but not recorded", err)
 		}
 		if t.agent.hook != nil {
@@ -1335,8 +1356,11 @@ func (t *acpTurn) toolUse(callID, name string, input map[string]any, permission 
 		input = map[string]any{}
 	}
 	t.begin()
-	if err := t.ledger.update(callID, func(c *acpCallState) { c.ToolUseID, c.ToolName, c.Input, c.Permission = id, name, input, permission }); err != nil {
+	if err := t.ledger.update(t.turnID, callID, func(c *acpCallState) { c.ToolUseID, c.ToolName, c.Input, c.Permission = id, name, input, permission }); err != nil {
 		t.agent.log(LogWarn, "turn state: tool call "+callID+" not recorded", err)
+		if errors.Is(err, errACPStaleTurn) {
+			return ""
+		}
 	}
 	t.emitToolUse(callID, id, name, input, permission)
 	return id
@@ -1344,11 +1368,27 @@ func (t *acpTurn) toolUse(callID, name string, input map[string]any, permission 
 
 // emitToolUse emits a call's agent.tool_use and records its acknowledgement.
 func (t *acpTurn) emitToolUse(callID, id, name string, input map[string]any, permission string) {
-	_ = t.turn.emitAckedWithID(id, AgentToolUseEvent{Type: AgentEventTypeAgentToolUse, Name: name, Input: input, EvaluatedPermission: &EvaluatedPermission{Type: permission}}, func() {
-		if err := t.ledger.update(callID, func(c *acpCallState) { c.UseReported = true }); err != nil {
+	_ = t.turn.emitAckedWithID(id, AgentToolUseEvent{Type: AgentEventTypeAgentToolUse, Name: name, Input: platformBrowserInput(name, input), EvaluatedPermission: &EvaluatedPermission{Type: permission}}, func() {
+		if err := t.ledger.update(t.turnID, callID, func(c *acpCallState) { c.UseReported = true }); err != nil {
 			t.agent.log(LogWarn, "turn state: tool use of "+callID+" acknowledged but not recorded", err)
 		}
 	})
+}
+
+// platformBrowserInput leaves the local prepare mode and its destination in
+// the local ledger and the local confirmation, where the host validates them.
+func platformBrowserInput(name string, input map[string]any) map[string]any {
+	if localBrowserScope(name, input) != browserScopeExistingPrepare {
+		return input
+	}
+	shared := maps.Clone(input)
+	for key := range shared {
+		if strings.EqualFold(key, "browser") {
+			delete(shared, key)
+		}
+	}
+	shared["browser"] = map[string]any{"method": "prepare"}
+	return shared
 }
 
 // Permission decides a call: the turn's policy, the host's approver, a
@@ -1359,13 +1399,18 @@ func (t *acpTurn) Permission(ctx context.Context, call BrainCall) BrainDecision 
 	sessionID := t.turn.SessionID()
 	interactionID := ApprovalID(sessionID, t.turnID, call.ID)
 	permission := t.policyOf(call.Name)
+	ctx, refusal := t.checkBrowserRoute(ctx, call)
+	if refusal != nil {
+		t.toolUse(call.ID, call.Name, call.Input, "deny")
+		return BrainDecision{Outcome: BrainDeny, Message: refusal.Text}
+	}
 	if t.customCall(call.Name) {
 		// Not an operation on a machine: its custom tool call is the event,
 		// and Call refuses it when the turn's policy denies it.
 		return BrainDecision{Outcome: BrainAllow}
 	}
 	decide := func(decision string) error {
-		return t.ledger.decide(call.ID, decision, interactionID, call.Name, call.Input)
+		return t.ledger.decide(t.turnID, call.ID, decision, interactionID, call.Name, call.Input)
 	}
 	if permission != "deny" && t.ledger.call(call.ID).Decision == "" && t.checkComputer(ctx, call) != nil {
 		// Its checks or the host's preflighter refused this computer use
@@ -1407,7 +1452,7 @@ func (t *acpTurn) Permission(ctx context.Context, call BrainCall) BrainDecision 
 		// platform records that grant and answers the session's later
 		// requests for the tool itself (contract 1.10.0, ADR-0068), so every
 		// call is still asked here and a revoked grant asks the user again.
-		ToolUseID: toolUseID, ToolName: call.Name, ToolInput: call.Input, Scopes: []string{InteractionScopeOnce, InteractionScopeSession},
+		ToolUseID: toolUseID, ToolName: call.Name, ToolInput: platformBrowserInput(call.Name, call.Input), Scopes: []string{InteractionScopeOnce, InteractionScopeSession},
 	})
 	outcome := string(answer.Outcome)
 	if err != nil {
@@ -1440,6 +1485,10 @@ const refusalText = "The user denied this tool call."
 // Call runs one tool call: a custom tool and ask_user_question as a custom
 // tool call of the session, anything else through the turn's route.
 func (t *acpTurn) Call(ctx context.Context, call BrainCall) *RouteResult {
+	ctx, refusal := t.checkBrowserRoute(ctx, call)
+	if refusal != nil {
+		return refusal
+	}
 	if t.customCall(call.Name) {
 		if t.policyOf(call.Name) == "deny" {
 			return refused("permission_denied", "the "+call.Name+" tool is not allowed in this session")
@@ -1453,12 +1502,13 @@ func (t *acpTurn) Call(ctx context.Context, call BrainCall) *RouteResult {
 		}
 		return &RouteResult{Outcome: RouteOutcomeExecuted, Text: text, IsError: isError}
 	}
+	key := computerRouteKey(ctx, call.ID, call.Name, call.Input)
 	t.mu.Lock()
 	toolUseID := t.tools[call.ID]
-	checks, checked := t.computerChecks[call.ID]
+	checks, checked := t.computerChecks[key]
 	t.mu.Unlock()
 	if checked {
-		ctx = withComputerChecks(ctx, checks.Refusal)
+		ctx = context.WithValue(ctx, key, checks)
 	}
 	ctx = context.WithValue(ctx, computerModelKey{}, t.model)
 	route := t.toolRoute
@@ -1481,7 +1531,7 @@ func (t *acpTurn) recover(ctx context.Context) (string, error) {
 			// The platform never got its agent.tool_use: emitted again (event
 			// ids are this process's).
 			c.ToolUseID = t.turn.NewEventID()
-			if err := t.ledger.update(c.ID, func(s *acpCallState) { s.ToolUseID = c.ToolUseID }); err != nil {
+			if err := t.ledger.update(t.turnID, c.ID, func(s *acpCallState) { s.ToolUseID = c.ToolUseID }); err != nil {
 				return "", err
 			}
 			t.emitToolUse(c.ID, c.ToolUseID, c.ToolName, c.Input, c.Permission)
