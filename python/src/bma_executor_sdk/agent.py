@@ -492,7 +492,7 @@ class _AgentSession:
                     continue
                 expected = (error.data or {}).get("expected_sequence") if error.code == JsonRpcErrorCode.Conflict else None
                 if isinstance(expected, int) and expected > 0:
-                    self._resync(expected)
+                    self._resync(expected, (error.data or {}).get("reason") == "sequence_reused")
                     continue
                 client._log("error", f"session.event {head['event_id']} rejected", error)  # noqa: SLF001
                 if not head.get("terminal"):
@@ -504,10 +504,12 @@ class _AgentSession:
             if not self.outbox:
                 self.drained.set()
 
-    def _resync(self, expected: int) -> None:
+    def _resync(self, expected: int, reused: bool) -> None:
         """Follow the platform's expected_sequence: events below it are
-        persisted, the rest are numbered from it."""
-        if expected > self.outbox[0]["sequence"]:
+        persisted, the rest are numbered from it. A reused sequence
+        (data.reason sequence_reused) numbers every unacked event from it,
+        also past the head's sequence."""
+        if expected > self.outbox[0]["sequence"] and not reused:
             while self.outbox and self.outbox[0]["sequence"] < expected:
                 self.outbox.popleft()
             if not self.outbox:

@@ -1096,7 +1096,7 @@ func (s *agentSession) sendLoop() {
 			continue
 		}
 		if err != nil && rpcErr.Code == CodeConflict && rpcErr.Data != nil && rpcErr.Data.ExpectedSequence > 0 {
-			s.resync(rpcErr.Data.ExpectedSequence)
+			s.resync(rpcErr.Data.ExpectedSequence, rpcErr.Data.Reason == ReasonSequenceReused)
 			continue
 		}
 		if err != nil {
@@ -1120,11 +1120,12 @@ func (s *agentSession) sendLoop() {
 }
 
 // resync follows the platform's expected_sequence: events below it are
-// persisted, the rest are numbered from it.
-func (s *agentSession) resync(expected int64) {
+// persisted, the rest are numbered from it. A reused sequence numbers every
+// unacked event from it, also past the head's sequence.
+func (s *agentSession) resync(expected int64, reused bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if expected > s.outbox[0].params.Sequence {
+	if expected > s.outbox[0].params.Sequence && !reused {
 		for len(s.outbox) > 0 && s.outbox[0].params.Sequence < expected {
 			s.outbox = s.outbox[1:]
 		}
