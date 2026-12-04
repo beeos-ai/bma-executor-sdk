@@ -460,6 +460,7 @@ func (g *DesktopControlGate) release(ctx context.Context, epoch uint64, lease st
 	g.resume = resume
 	return nil
 }
+
 // leaseNotCurrent refuses a release or handback of a lease the gate no
 // longer holds for a controller (current_lease_mismatch, like a renew).
 func leaseNotCurrent() error {
