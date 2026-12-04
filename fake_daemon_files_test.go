@@ -52,9 +52,11 @@ type fakeDaemonFiles struct {
 	// transient failure) before storing any; -1 fails every one.
 	failUploads int
 	// ranges are the Range reads of uploads ("<resource>:<first>-<last>");
-	// renewals counts session-anchors renewals.
+	// renewals counts session-anchors renewals, answered or not.
 	ranges   []string
 	renewals int
+	// failRenewals answers that many renewals 503 (a transient failure).
+	failRenewals int
 }
 
 func digestOf(content []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(content)) }
@@ -72,6 +74,14 @@ func (f *fakeDaemonFiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	processID, route, _ := strings.Cut(rest, "/")
+	if r.Method == http.MethodPost && route == "session-anchors" {
+		f.renewals++
+		if f.failRenewals > 0 {
+			f.failRenewals--
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+	}
 	sessionID, ok := f.processes[processID]
 	if !ok {
 		w.WriteHeader(http.StatusNotFound)
@@ -160,7 +170,6 @@ func (f *fakeDaemonFiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNotFound)
 	case r.Method == http.MethodPost && route == "session-anchors":
-		f.renewals++
 		renewed := fmt.Sprintf("prc_renewed%d", f.renewals)
 		f.processes[renewed] = sessionID
 		_ = json.NewEncoder(w).Encode(map[string]string{"process_id": renewed})
