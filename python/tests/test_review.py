@@ -86,7 +86,8 @@ async def test_typed_on_request_call_and_notify() -> None:
 def test_required_input_table_matches_the_contract() -> None:
     schema = json.loads((Path(__file__).parents[2] / "contracts/bma/executor/schemas/tool.json").read_text())
     defs = {"bash": "BashInput", "read": "ReadInput", "write": "WriteInput", "edit": "EditInput",
-            "glob": "GlobInput", "grep": "GrepInput", "list_files": "ListFilesInput"}
+            "glob": "GlobInput", "grep": "GrepInput", "list_files": "ListFilesInput",
+            "local_mcp_list": "LocalMCPListInput", "local_mcp_call": "LocalMCPCallInput"}
     for tool, name in defs.items():
         assert REQUIRED_TOOL_INPUT[tool] == tuple(schema["$defs"][name].get("required", [])), tool
 

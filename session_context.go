@@ -107,10 +107,7 @@ func (c *Client) SessionContextByID(ctx context.Context, sessionID string) (Sess
 	if ok {
 		return cached.clone(), nil
 	}
-	if err := daemonPathSegment("session id", sessionID); err != nil {
-		return SessionContext{}, err
-	}
-	session, err := c.fetchSessionContext(ctx, "/sessions/"+url.PathEscape(sessionID))
+	session, err := c.SessionContextFreshByID(ctx, sessionID)
 	if err != nil {
 		return SessionContext{}, err
 	}
@@ -120,6 +117,22 @@ func (c *Client) SessionContextByID(ctx context.Context, sessionID string) (Sess
 		return cached.clone(), nil
 	}
 	c.sessionContexts.sessions.put(session.ID, session)
+	return session.clone(), nil
+}
+
+// SessionContextFreshByID reads the session metadata and machine binding anew.
+// Use it when the caller must observe an updated authorization before an action.
+func (c *Client) SessionContextFreshByID(ctx context.Context, sessionID string) (SessionContext, error) {
+	if err := daemonPathSegment("session id", sessionID); err != nil {
+		return SessionContext{}, err
+	}
+	session, err := c.fetchSessionContext(ctx, "/sessions/"+url.PathEscape(sessionID))
+	if err != nil {
+		return SessionContext{}, err
+	}
+	if session.ID != sessionID {
+		return SessionContext{}, errors.New("bmaexecutor: returned session does not match the request")
+	}
 	return session.clone(), nil
 }
 

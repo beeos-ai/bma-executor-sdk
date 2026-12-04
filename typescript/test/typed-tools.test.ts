@@ -118,6 +118,34 @@ test('capabilities advertise registered tools; an explicit enabled:false wins', 
   }
 })
 
+test('local MCP is opt-in and requires list and call handlers', async () => {
+  const registerList = (client: ExecutorClient) => client.tools.local_mcp_list.handle(async (input, ctx) => ctx.sessionId + '/' + input.run_id)
+  const registerBoth = (client: ExecutorClient) => {
+    registerList(client)
+    client.tools.local_mcp_call.handle(async (input) => JSON.stringify(input.arguments))
+  }
+  for (const [register, capabilities] of [[registerList, { local_mcp: true }], [registerBoth, {}]] as const) {
+    const { executor, close } = await pair(register, capabilities)
+    try {
+      assert.equal(executor.capabilities.local_mcp ?? false, false)
+    } finally {
+      close()
+    }
+  }
+  const { session, executor, close } = await pair(registerBoth, { local_mcp: true })
+  try {
+    assert.equal(executor.capabilities.local_mcp, true)
+    const scope = { turn_id: 'turn', run_id: 'run' }
+    const list = await session.tools.local_mcp_list.call(scope)
+    assert.equal(list.content[0]?.text, 'sess_typed/run')
+    const args = { nested: { numbers: [1, 2] } }
+    const call = await session.tools.local_mcp_call.call({ ...scope, server: 'server-1', tool: 'lookup', arguments: args })
+    assert.equal(call.content[0]?.text, JSON.stringify(args))
+  } finally {
+    close()
+  }
+})
+
 test('a handler registered after start sends executor.capabilities.update', async () => {
   let registered!: ExecutorClient
   const { executor, close } = await pair((client) => void (registered = client))
@@ -188,7 +216,8 @@ test('required input table matches the contract', async () => {
   const schema = JSON.parse(await readFile(new URL('../../../contracts/bma/executor/schemas/tool.json', import.meta.url), 'utf8')) as {
     $defs: Record<string, { required?: string[] }>
   }
-  const defs: Record<string, string> = { bash: 'BashInput', read: 'ReadInput', write: 'WriteInput', edit: 'EditInput', glob: 'GlobInput', grep: 'GrepInput', list_files: 'ListFilesInput' }
+  const defs: Record<string, string> = { bash: 'BashInput', read: 'ReadInput', write: 'WriteInput', edit: 'EditInput', glob: 'GlobInput', grep: 'GrepInput', list_files: 'ListFilesInput',
+    local_mcp_list: 'LocalMCPListInput', local_mcp_call: 'LocalMCPCallInput' }
   for (const [tool, def] of Object.entries(defs)) {
     assert.deepEqual(REQUIRED_TOOL_INPUT[tool as keyof typeof REQUIRED_TOOL_INPUT], schema.$defs[def]?.required ?? [], tool)
   }

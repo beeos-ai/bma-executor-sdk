@@ -29,6 +29,8 @@ from .generated import (
     GlobInput,
     GrepInput,
     ListFilesInput,
+    LocalMCPCallInput,
+    LocalMCPListInput,
     ReadInput,
     ToolPermission,
     WriteInput,
@@ -48,6 +50,8 @@ REQUIRED_TOOL_INPUT: dict[str, tuple[str, ...]] = {
     "glob": ("pattern",),
     "grep": ("pattern",),
     "list_files": (),
+    "local_mcp_list": ("turn_id", "run_id"),
+    "local_mcp_call": ("turn_id", "server", "tool", "arguments", "run_id"),
 }
 """Required members of each tool input (schemas/tool.json <Tool>Input.required)."""
 
@@ -149,6 +153,8 @@ class ExecutorTools:
     glob: ToolSlot[GlobInput, ToolOutput]
     grep: ToolSlot[GrepInput, ToolOutput]
     list_files: ToolSlot[ListFilesInput, ToolOutput]
+    local_mcp_list: ToolSlot[LocalMCPListInput, ToolOutput]
+    local_mcp_call: ToolSlot[LocalMCPCallInput, ToolOutput]
 
     def __init__(self, on_change: Callable[[], None] = lambda: None) -> None:
         self._handlers: dict[str, Any] = {}

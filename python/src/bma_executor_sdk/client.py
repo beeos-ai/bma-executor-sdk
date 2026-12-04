@@ -433,6 +433,8 @@ class ExecutorClient:
         files = dict(capabilities.get("files") or {})
         files["enabled"] = bool(files.get("enabled", True)) and tools.registered("read", "write", "edit", "glob", "grep", "list_files")
         capabilities["shell"], capabilities["files"], capabilities["computer_use"] = shell, files, False
+        if capabilities.get("local_mcp"):
+            capabilities["local_mcp"] = tools.registered("local_mcp_list") and tools.registered("local_mcp_call")
         capabilities["max_control_frame_bytes"] = MAX_FRAME_BYTES
         if self._agent is not None:
             capabilities["agent"] = self._agent.capability

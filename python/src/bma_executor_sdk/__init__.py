@@ -43,6 +43,8 @@ from .generated import (
     GlobInput,
     GrepInput,
     ListFilesInput,
+    LocalMCPCallInput,
+    LocalMCPListInput,
     ReadInput,
     WriteInput,
 )
@@ -120,6 +122,8 @@ __all__ = [
     "HarnessToolSlot",
     "HarnessTools",
     "ListFilesInput",
+    "LocalMCPCallInput",
+    "LocalMCPListInput",
     "LogEvent",
     "MCPChannel",
     "NotConnectedError",

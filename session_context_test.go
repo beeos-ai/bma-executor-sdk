@@ -160,3 +160,27 @@ func TestSessionContextReportsServerErrors(t *testing.T) {
 		t.Fatal("an unsafe session id was accepted")
 	}
 }
+
+func TestFreshSessionContextObservesNewGrantAndRejectsWrongSession(t *testing.T) {
+	daemon := &fakeDaemonSessions{token: "mtok", sessions: map[string]string{"sesn_a": `{"id":"sesn_a","metadata":{}}`}}
+	server := httptest.NewServer(daemon)
+	defer server.Close()
+	client := newSessionContextClient(t, server, nil)
+	ctx := testContext(t)
+	if _, err := client.SessionContextByID(ctx, "sesn_a"); err != nil {
+		t.Fatal(err)
+	}
+	daemon.sessions["sesn_a"] = `{"id":"sesn_a","metadata":{"grant":"updated"}}`
+	got, err := client.SessionContextFreshByID(ctx, "sesn_a")
+	if err != nil || got.Metadata["grant"] != "updated" {
+		t.Fatalf("fresh read = %#v, %v", got, err)
+	}
+	daemon.sessions["sesn_a"] = `{"id":"sesn_other","metadata":{"grant":"other"}}`
+	if _, err := client.SessionContextFreshByID(ctx, "sesn_a"); err == nil {
+		t.Fatal("accepted context of a different session")
+	}
+	delete(daemon.sessions, "sesn_a")
+	if _, err := client.SessionContextFreshByID(ctx, "sesn_a"); !errors.Is(err, ErrSessionContextNotFound) {
+		t.Fatalf("returned cached context for an unbound session: %v", err)
+	}
+}

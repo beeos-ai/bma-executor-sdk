@@ -76,6 +76,34 @@ async def test_bash_result_renders_like_go_core() -> None:
         assert again["outcome"] == "succeeded"
 
 
+async def test_local_mcp_is_opt_in_and_requires_both_handlers() -> None:
+    def register_list(client: bx.ExecutorClient) -> None:
+        @client.tools.local_mcp_list.handler
+        async def list_tools(input: bx.LocalMCPListInput, ctx: ToolContext) -> str:
+            return ctx.session_id + "/" + input["run_id"]
+
+    def register_both(client: bx.ExecutorClient) -> None:
+        register_list(client)
+
+        @client.tools.local_mcp_call.handler
+        async def call(input: bx.LocalMCPCallInput, ctx: ToolContext) -> str:
+            return input["arguments"]["nested"]["text"]
+
+    async with pair(register_list, {"local_mcp": True}) as (executor, _):
+        assert executor.capabilities["local_mcp"] is False
+    async with pair(register_both) as (executor, _):
+        assert not executor.capabilities.get("local_mcp")
+    async with pair(register_both, {"local_mcp": True}) as (executor, session):
+        assert executor.capabilities["local_mcp"] is True
+        listed = await session.tools.local_mcp_list.call({"turn_id": "turn", "run_id": "run"})
+        assert listed["content"][0].get("text") == "sess_typed/run"
+        invoked = await session.tools.local_mcp_call.call({
+            "turn_id": "turn", "run_id": "run", "server": "server-1",
+            "tool": "lookup", "arguments": {"nested": {"text": "result"}},
+        })
+        assert invoked["content"][0].get("text") == "result"
+
+
 async def test_string_blocks_tool_error_and_exceptions() -> None:
     def register(client: bx.ExecutorClient) -> None:
         @client.tools.read.handler

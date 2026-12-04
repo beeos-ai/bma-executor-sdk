@@ -148,6 +148,12 @@ func main() {
 
 Set `Options.BaseURL` to your BMA deployment: the default `DefaultBaseURL` is `https://executor.beeos.ai`; a base URL on the retired bma API hosts is moved to the executor host; the SDK posts an environment key to `{BaseURL}/v1/environments/{EnvironmentID}/token` and a machine daemon token to `{BaseURL}/v1/machines/{MachineID}/token` (the channel URL comes back in the token response as `ws_url`), uploads artifacts to `{BaseURL}/v1/environments/{EnvironmentID}/artifacts`, and drops a trailing `/api/v1` (the 0.x bma-sdk API-root form) instead of nesting the paths. The SDK does not read `BMA_BASE_URL` itself; the example passes it through. A `TokenSource` (for example `StaticToken`) carries its own channel URL.
 
+An executor that serves local MCP tools sets `Options.Capabilities.LocalMCP`
+and registers both `client.Tools.LocalMCPList` and `client.Tools.LocalMCPCall`
+before starting. Each handler receives the session ID in `ToolContext` and the
+turn and run IDs in its input. Use `Client.SessionContextFreshByID` when the
+handler must check current session metadata before listing or calling tools.
+
 A machine-scoped executor sets `Options.MachineID` (empty reads `BMA_MACHINE_ID`; `EnvironmentID` and `MachineID` are alternatives) with the machine daemon token in `EnvironmentKey`, or uses a machine token through `Options.TokenSource`. Without a machine id the client falls back to the legacy machine token alias `/api/v1/executors/token` (`/v1/executors/token` is the environment key alias and answers a machine token 401). Go clients negotiate `bma.executor.v1.1` by default (`Options.Protocol`).
 
 #### A machine-scoped executor must declare `process` or `agent`

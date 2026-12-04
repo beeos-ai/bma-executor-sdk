@@ -1,7 +1,7 @@
 openrpc: 1.2.6
 info:
   title: BMA Executor Protocol
-  version: 2.16.0
+  version: 2.18.0
   description: >-
     Machine-readable method catalog for bma.executor.v1 and bma.executor.v1.1, the outbound
     WebSocket + JSON-RPC 2.0 contract between a BMA harness and an executor. The prose lives in
@@ -796,6 +796,8 @@ methods:
         glob: schemas/tool.json#/$defs/GlobInput
         grep: schemas/tool.json#/$defs/GrepInput
         list_files: schemas/tool.json#/$defs/ListFilesInput
+        local_mcp_list: schemas/tool.json#/$defs/LocalMCPListInput
+        local_mcp_call: schemas/tool.json#/$defs/LocalMCPCallInput
         computer_observe: schemas/tool.json#/$defs/ComputerObserveInput
         computer_action: schemas/tool.json#/$defs/ComputerActionInput
     params:
@@ -1027,6 +1029,10 @@ methods:
           initiator "platform" and no agent_session_id. A process
           with neither is not started by the harness: an executor that resolves a directory, files or
           owner per session refuses it (reason session_rejected) instead of using a default.
+          A harness that can wait for permission sends permission_recovery "1". For an operation that
+          has not started, the executor can answer forbidden with data.reason permission_recovery_required
+          while its authorization is pending; the harness retries the identical start. This reason must
+          not be returned once the operation may have run.
           Human console terminals are terminal.attach, not process.start.
         schema:
           type: object

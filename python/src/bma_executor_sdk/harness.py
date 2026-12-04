@@ -57,6 +57,8 @@ from .generated import (
     InteractionResponseResult,
     JsonRpcErrorCode,
     ListFilesInput,
+    LocalMCPCallInput,
+    LocalMCPListInput,
     ReadInput,
     SessionAssignParams,
     SessionCloseParams,
@@ -500,6 +502,8 @@ class HarnessTools:
     glob: HarnessToolSlot[GlobInput]
     grep: HarnessToolSlot[GrepInput]
     list_files: HarnessToolSlot[ListFilesInput]
+    local_mcp_list: HarnessToolSlot[LocalMCPListInput]
+    local_mcp_call: HarnessToolSlot[LocalMCPCallInput]
 
     def __init__(self, session: Session) -> None:
         for name in HarnessTools.__annotations__:

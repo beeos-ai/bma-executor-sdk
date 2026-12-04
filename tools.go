@@ -155,6 +155,7 @@ func (s ToolSlot[In]) Handle(handler func(ctx context.Context, input In, tool To
 // (schemas/tool.json <Tool>Input.required); review_test checks it against the
 // contract snapshot.
 var requiredInput = map[string][]string{
+	ToolNameLocalMcpList: {"turn_id", "run_id"}, ToolNameLocalMcpCall: {"turn_id", "server", "tool", "arguments", "run_id"},
 	ToolNameBash: {"command"}, ToolNameRead: {"path"}, ToolNameWrite: {"path", "content"},
 	ToolNameEdit: {"path", "old_string", "new_string"}, ToolNameGlob: {"pattern"}, ToolNameGrep: {"pattern"},
 }
@@ -177,13 +178,15 @@ func missingRequired(tool string, input json.RawMessage) string {
 // computer_observe and computer_action have no slot until the contract
 // defines their input members.
 type Tools struct {
-	Bash      ToolSlot[BashInput]
-	Read      ToolSlot[ReadInput]
-	Write     ToolSlot[WriteInput]
-	Edit      ToolSlot[EditInput]
-	Glob      ToolSlot[GlobInput]
-	Grep      ToolSlot[GrepInput]
-	ListFiles ToolSlot[ListFilesInput]
+	Bash         ToolSlot[BashInput]
+	Read         ToolSlot[ReadInput]
+	Write        ToolSlot[WriteInput]
+	Edit         ToolSlot[EditInput]
+	Glob         ToolSlot[GlobInput]
+	Grep         ToolSlot[GrepInput]
+	ListFiles    ToolSlot[ListFilesInput]
+	LocalMCPList ToolSlot[LocalMCPListInput]
+	LocalMCPCall ToolSlot[LocalMCPCallInput]
 }
 
 func newTools(c *Client) Tools {
@@ -191,7 +194,9 @@ func newTools(c *Client) Tools {
 		Bash: ToolSlot[BashInput]{ToolNameBash, c}, Read: ToolSlot[ReadInput]{ToolNameRead, c},
 		Write: ToolSlot[WriteInput]{ToolNameWrite, c}, Edit: ToolSlot[EditInput]{ToolNameEdit, c},
 		Glob: ToolSlot[GlobInput]{ToolNameGlob, c}, Grep: ToolSlot[GrepInput]{ToolNameGrep, c},
-		ListFiles: ToolSlot[ListFilesInput]{ToolNameListFiles, c},
+		ListFiles:    ToolSlot[ListFilesInput]{ToolNameListFiles, c},
+		LocalMCPList: ToolSlot[LocalMCPListInput]{ToolNameLocalMcpList, c},
+		LocalMCPCall: ToolSlot[LocalMCPCallInput]{ToolNameLocalMcpCall, c},
 	}
 }
 
@@ -225,13 +230,15 @@ func (s HarnessToolSlot[In]) Call(ctx context.Context, input In, options CallToo
 // computer_observe and computer_action have none until the contract defines
 // their input members.
 type HarnessTools struct {
-	Bash      HarnessToolSlot[BashInput]
-	Read      HarnessToolSlot[ReadInput]
-	Write     HarnessToolSlot[WriteInput]
-	Edit      HarnessToolSlot[EditInput]
-	Glob      HarnessToolSlot[GlobInput]
-	Grep      HarnessToolSlot[GrepInput]
-	ListFiles HarnessToolSlot[ListFilesInput]
+	Bash         HarnessToolSlot[BashInput]
+	Read         HarnessToolSlot[ReadInput]
+	Write        HarnessToolSlot[WriteInput]
+	Edit         HarnessToolSlot[EditInput]
+	Glob         HarnessToolSlot[GlobInput]
+	Grep         HarnessToolSlot[GrepInput]
+	ListFiles    HarnessToolSlot[ListFilesInput]
+	LocalMCPList HarnessToolSlot[LocalMCPListInput]
+	LocalMCPCall HarnessToolSlot[LocalMCPCallInput]
 }
 
 func newHarnessTools(s *Session) HarnessTools {
@@ -239,6 +246,8 @@ func newHarnessTools(s *Session) HarnessTools {
 		Bash: HarnessToolSlot[BashInput]{ToolNameBash, s}, Read: HarnessToolSlot[ReadInput]{ToolNameRead, s},
 		Write: HarnessToolSlot[WriteInput]{ToolNameWrite, s}, Edit: HarnessToolSlot[EditInput]{ToolNameEdit, s},
 		Glob: HarnessToolSlot[GlobInput]{ToolNameGlob, s}, Grep: HarnessToolSlot[GrepInput]{ToolNameGrep, s},
-		ListFiles: HarnessToolSlot[ListFilesInput]{ToolNameListFiles, s},
+		ListFiles:    HarnessToolSlot[ListFilesInput]{ToolNameListFiles, s},
+		LocalMCPList: HarnessToolSlot[LocalMCPListInput]{ToolNameLocalMcpList, s},
+		LocalMCPCall: HarnessToolSlot[LocalMCPCallInput]{ToolNameLocalMcpCall, s},
 	}
 }
