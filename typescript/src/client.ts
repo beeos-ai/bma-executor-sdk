@@ -318,6 +318,8 @@ export const REQUIRED_TOOL_INPUT: Readonly<Record<SlotToolName, readonly string[
   glob: ['pattern'],
   grep: ['pattern'],
   list_files: [],
+  local_mcp_list: ['turn_id', 'run_id'],
+  local_mcp_call: ['turn_id', 'server', 'tool', 'arguments', 'run_id'],
 }
 
 /** Harness-to-executor requests the client serves itself (tools, sessions, drain, agent). */
@@ -715,6 +717,7 @@ export class ExecutorClient {
       ...capabilities.files,
       enabled: (capabilities.files?.enabled ?? true) && has('read', 'write', 'edit', 'glob', 'grep', 'list_files'),
     }
+    if (capabilities.local_mcp) capabilities.local_mcp = has('local_mcp_list') && has('local_mcp_call')
     capabilities.computer_use = false
     capabilities.max_control_frame_bytes = MAX_FRAME_BYTES
     if (this.agent) capabilities.agent = this.agent.capability
