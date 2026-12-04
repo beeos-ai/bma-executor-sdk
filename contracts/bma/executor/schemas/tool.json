@@ -109,6 +109,27 @@
         },
         "action": {
           "$ref": "tool.json#/$defs/ComputerAction"
+        },
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "server": {
+          "type": "string",
+          "pattern": "^local-[a-f0-9]{16}$"
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": true,
+          "x-go-type": "json.RawMessage"
         }
       },
       "required": [],
