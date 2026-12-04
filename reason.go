@@ -23,6 +23,10 @@ const (
 	ReasonSpawnFailed = "spawn_failed"
 	// A process.start replay changed the spec of an existing process id.
 	ReasonProcessIDSpecMismatch = "process_id_spec_mismatch"
+	// The platform's session.event conflict for an agent event numbered at
+	// or below acked_sequence that it does not hold: the executor numbers
+	// its unacked events from data.expected_sequence.
+	ReasonSequenceReused = "sequence_reused"
 )
 
 // MetadataAgentSessionID is the process.start metadata key naming the agent

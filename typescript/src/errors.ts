@@ -52,6 +52,8 @@ export const ErrorReason = {
   SpawnFailed: 'spawn_failed',
   /** A process.start replay changed the spec of an existing process id. */
   ProcessIdSpecMismatch: 'process_id_spec_mismatch',
+  /** A session.event conflict: an agent event at or below acked_sequence the platform does not hold; renumber from expected_sequence. */
+  SequenceReused: 'sequence_reused',
 } as const
 export type ErrorReason = (typeof ErrorReason)[keyof typeof ErrorReason]
 

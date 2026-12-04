@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.39.0
+
+- Go, TypeScript, Python: an agent event the platform refuses with `-32013` and `data.reason` `sequence_reused` (it holds another event at that sequence: the executor numbered new events from a sequence it had already used) is numbered, with every later unacked event, from `data.expected_sequence`, also when that lies past the event's own sequence. Before, an `expected_sequence` past the head always meant "stored", so such events were dropped.
+- Go, TypeScript, Python: a `session.event` conflict that names `expected_sequence` (a gap or a reused sequence) is resynced at once even when the platform marks it `retryable`. Before, the platform's retryable gap answer made the executor resend the same sequence forever.
+
 ## 1.38.0
 
 - Go: `DesktopControlGate` keeps a human lease while its controller shows life at most `DesktopControllerLiveness` (15 s) apart — input or a heartbeat on the media channel, **or a platform renew** of the lease — instead of 5 s of media-channel heartbeats only. A controller whose media channel joins slowly (5–10 s on a flaky network) or drops for a few seconds keeps control; before, the gate released it after 5 s and every later renew was refused with `current_lease_mismatch`. The 15 s follow LiveKit's own disconnect timeout (5 s pings, 15 s timeout).

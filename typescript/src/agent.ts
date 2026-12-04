@@ -414,7 +414,7 @@ class AgentSession {
         }
         const expected = error.code === JsonRpcErrorCode.Conflict ? Number(error.data?.expected_sequence) : NaN
         if (Number.isInteger(expected) && expected > 0) {
-          this.resync(expected)
+          this.resync(expected, error.data?.reason === 'sequence_reused')
           continue
         }
         this.host.log('error', `session.event ${head.params.event_id} rejected`, error)
@@ -429,10 +429,14 @@ class AgentSession {
     }
   }
 
-  /** Follows the platform's expected_sequence: events below it are persisted, the rest are numbered from it. */
-  private resync(expected: number): void {
+  /**
+   * Follows the platform's expected_sequence: events below it are persisted, the rest are numbered from it.
+   * A reused sequence (data.reason sequence_reused: the platform holds other events there) numbers every
+   * unacked event from it, also past the head's sequence.
+   */
+  private resync(expected: number, reused: boolean): void {
     const head = this.outbox[0]!.params.sequence!
-    if (expected > head) {
+    if (expected > head && !reused) {
       while (this.outbox.length > 0 && this.outbox[0]!.params.sequence! < expected) this.outbox.shift()
       if (this.outbox.length === 0) this.drained.resolve()
       return
@@ -486,6 +490,8 @@ class AgentSession {
         return await call()
       } catch (error) {
         if (error instanceof RpcError && error.data?.retryable !== true && error.code !== JsonRpcErrorCode.ExecutorBusy) throw error
+        // A conflict naming expected_sequence (a gap or a reused sequence) is the caller's to resync, retryable or not.
+        if (error instanceof RpcError && error.code === JsonRpcErrorCode.Conflict && Number(error.data?.expected_sequence) > 0) throw error
         if (error instanceof ClientStoppedError || this.host.stopSignal.aborted) throw error
       }
       const waits: Array<Promise<unknown>> = [registered]
