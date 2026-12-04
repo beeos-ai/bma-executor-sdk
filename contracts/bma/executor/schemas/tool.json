@@ -16,7 +16,9 @@
         "grep",
         "list_files",
         "computer_observe",
-        "computer_action"
+        "computer_action",
+        "local_mcp_list",
+        "local_mcp_call"
       ]
     },
     "ComputerAction": {
@@ -111,6 +113,62 @@
       },
       "required": [],
       "additionalProperties": true
+    },
+    "LocalMCPListInput": {
+      "type": "object",
+      "description": "List tools from connections the device owner authorized for this task. The executor verifies its task identity; the server and model do not supply commands, addresses or credentials.",
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The immutable application run that opened this BMA turn. Must match the device-verified grant for the session."
+        }
+      },
+      "required": [
+        "turn_id",
+        "run_id"
+      ],
+      "additionalProperties": false
+    },
+    "LocalMCPCallInput": {
+      "type": "object",
+      "description": "Invoke one currently authorized device MCP tool by its opaque server alias. A changed or revoked authorization is checked again at execution.",
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "server": {
+          "type": "string",
+          "pattern": "^local-[a-f0-9]{16}$"
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": true,
+          "x-go-type": "json.RawMessage"
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The immutable application run that opened this BMA turn. Must match the device-verified grant for the session."
+        }
+      },
+      "required": [
+        "turn_id",
+        "server",
+        "tool",
+        "arguments",
+        "run_id"
+      ],
+      "additionalProperties": false
     },
     "BashInput": {
       "type": "object",

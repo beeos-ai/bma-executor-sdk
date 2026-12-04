@@ -631,6 +631,7 @@ func (c *Client) registeredCapabilities() Capabilities {
 	files.Enabled = files.Enabled && has(ToolNameRead, ToolNameWrite, ToolNameEdit, ToolNameGlob, ToolNameGrep, ToolNameListFiles)
 	capabilities.Shell, capabilities.Files = &shell, &files
 	capabilities.ComputerUse = capabilities.ComputerUse && has(ToolNameComputerObserve) && has(ToolNameComputerAction)
+	capabilities.LocalMCP = capabilities.LocalMCP && has(ToolNameLocalMcpList) && has(ToolNameLocalMcpCall)
 	capabilities.ComputerWindows = capabilities.ComputerWindows && capabilities.ComputerUse
 	capabilities.MaxControlFrameBytes = maxFrameBytes
 	return capabilities

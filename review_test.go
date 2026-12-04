@@ -156,7 +156,8 @@ func TestRequiredInputTableMatchesTheContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	inputs := map[string]string{ToolNameBash: "BashInput", ToolNameRead: "ReadInput", ToolNameWrite: "WriteInput", ToolNameEdit: "EditInput",
-		ToolNameGlob: "GlobInput", ToolNameGrep: "GrepInput", ToolNameListFiles: "ListFilesInput"}
+		ToolNameGlob: "GlobInput", ToolNameGrep: "GrepInput", ToolNameListFiles: "ListFilesInput",
+		ToolNameLocalMcpList: "LocalMCPListInput", ToolNameLocalMcpCall: "LocalMCPCallInput"}
 	for tool, def := range inputs {
 		want := schema.Defs[def].Required
 		if len(want) == 0 {

@@ -129,3 +129,38 @@ func TestTypedCapabilitiesFollowHandlers(t *testing.T) {
 		t.Fatalf("capabilities = %+v %+v", caps.Shell, caps.Files)
 	}
 }
+
+func TestTypedLocalMCPRequiresBothHandlersAndForwardsOpaqueArguments(t *testing.T) {
+	registerList := func(c *Client) {
+		c.Tools.LocalMCPList.Handle(func(_ context.Context, in LocalMCPListInput, tc ToolContext) (ToolOutput, error) {
+			return TextOutput(tc.SessionID + "/" + in.TurnID), nil
+		})
+	}
+	incomplete, _ := typedPair(t, registerList, Capabilities{LocalMCP: true})
+	var caps Capabilities
+	if err := incomplete.Capabilities(&caps); err != nil || caps.LocalMCP {
+		t.Fatalf("incomplete: %+v %v", caps, err)
+	}
+	executor, session := typedPair(t, func(c *Client) {
+		registerList(c)
+		c.Tools.LocalMCPCall.Handle(func(_ context.Context, in LocalMCPCallInput, tc ToolContext) (ToolOutput, error) {
+			if tc.ToolCallID != "case-1" || in.Server != "local-0123456789abcdef" || in.Tool != "lookup" || in.TurnID != "turn-1" || in.RunID != "run-1" {
+				t.Errorf("call identity: %+v, %+v", tc, in)
+			}
+			return TextOutput(string(in.Arguments)), nil
+		})
+	}, Capabilities{LocalMCP: true})
+	if err := executor.Capabilities(&caps); err != nil || !caps.LocalMCP {
+		t.Fatalf("complete: %+v %v", caps, err)
+	}
+	ctx := testContext(t)
+	list, err := session.Tools.LocalMCPList.Call(ctx, LocalMCPListInput{TurnID: "turn-1", RunID: "run-1"}, CallToolOptions{})
+	if err != nil || textOf(list) != "sess_typed/turn-1" {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	input := LocalMCPCallInput{TurnID: "turn-1", RunID: "run-1", Server: "local-0123456789abcdef", Tool: "lookup", Arguments: []byte(`{"id":9007199254740993}`)}
+	result, err := session.Tools.LocalMCPCall.Call(ctx, input, CallToolOptions{ToolCallID: "case-1"})
+	if err != nil || textOf(result) != string(input.Arguments) {
+		t.Fatalf("call: %+v %v", result, err)
+	}
+}

@@ -505,6 +505,51 @@
       }
     },
     {
+      "name": "local_mcp_list request",
+      "method": "tool.call",
+      "kind": "request",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": "req_local_mcp_list",
+        "method": "tool.call",
+        "params": {
+          "session_id": "sess_01JABC",
+          "tool_call_id": "call_local_mcp_list",
+          "tool": "local_mcp_list",
+          "input": {
+            "run_id": "run_sample",
+            "turn_id": "turn_01"
+          },
+          "deadline_ms": 60000
+        }
+      }
+    },
+    {
+      "name": "local_mcp_call request",
+      "method": "tool.call",
+      "kind": "request",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": "req_local_mcp_call",
+        "method": "tool.call",
+        "params": {
+          "session_id": "sess_01JABC",
+          "tool_call_id": "call_local_mcp_call",
+          "tool": "local_mcp_call",
+          "input": {
+            "run_id": "run_sample",
+            "turn_id": "turn_01",
+            "server": "local-0123456789abcdef",
+            "tool": "lookup",
+            "arguments": {
+              "key": "example"
+            }
+          },
+          "deadline_ms": 60000
+        }
+      }
+    },
+    {
       "name": "tool.call result",
       "method": "tool.call",
       "kind": "result",
