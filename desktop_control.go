@@ -94,6 +94,18 @@ const (
 // DesktopTextMaxBytes bounds one text event (UTF-8 bytes).
 const DesktopTextMaxBytes = 1024
 
+// DesktopControllerLiveness is how long a human lease outlives its
+// controller's last sign of life: input or a heartbeat on the media channel,
+// or a platform renew of the lease. It covers a slow first join of the media
+// channel and short network gaps (WebRTC peers time out after 15 s, LiveKit
+// signaling after 15 s); the lease's own deadline still bounds it.
+const DesktopControllerLiveness = 15 * time.Second
+
+// DesktopInputIdleRelease is how long held keys and buttons survive without
+// input or a heartbeat on the media channel: they are released then, while
+// the lease itself stays (a platform renew does not keep them held).
+const DesktopInputIdleRelease = 5 * time.Second
+
 // DesktopControlGate guards the physical input device, not model/file work.
 // The platform alone grants authority. Media IPC may only use that authority.
 type DesktopControlGate struct {
@@ -106,7 +118,11 @@ type DesktopControlGate struct {
 	key                    []byte
 	mediaID                string
 	lease, identity, state string
-	until, heartbeat       time.Time
+	// heartbeat is the controller liveness deadline; inputAt is the last
+	// input or heartbeat on the media channel, held whether input since the
+	// last release of everything may hold keys or buttons.
+	until, heartbeat, inputAt time.Time
+	held                      bool
 	// grantExpiresMS is the current grant's deadline on the platform's clock
 	// (screen.control expires_at_ms): the expiry its signed input names.
 	grantExpiresMS int64
@@ -177,7 +193,9 @@ func (g *DesktopControlGate) grantUntil(ctx context.Context, epoch uint64, lease
 		valid := g.state == "human" && g.lease == lease && g.identity == identity && bytes.Equal(g.key, key) && g.mediaID == mediaID && now.Before(g.until) && now.Before(g.heartbeat)
 		device, held := g.native.(NativeDesktopLease)
 		if valid && !held {
+			// A renew is the controller's sign of life through the platform.
 			g.until, g.grantExpiresMS = now.Add(deadline.Sub(now)), expiresMS
+			g.heartbeat = now.Add(DesktopControllerLiveness)
 			g.armLocked()
 		}
 		g.mu.Unlock()
@@ -198,6 +216,7 @@ func (g *DesktopControlGate) grantUntil(ctx context.Context, epoch uint64, lease
 			return rejectDesktopControl(ErrDesktopControl, "state_changed_during_renew", deadline, time.Now())
 		}
 		g.until, g.grantExpiresMS = now.Add(deadline.Sub(now)), expiresMS
+		g.heartbeat = now.Add(DesktopControllerLiveness)
 		g.armLocked()
 		return nil
 	}
@@ -254,7 +273,8 @@ func (g *DesktopControlGate) grantUntil(ctx context.Context, epoch uint64, lease
 	g.lease = lease
 	g.identity = identity
 	g.until, g.grantExpiresMS = now.Add(deadline.Sub(now)), expiresMS
-	g.heartbeat = time.Now().Add(5 * time.Second)
+	g.heartbeat = time.Now().Add(DesktopControllerLiveness)
+	g.inputAt, g.held = time.Now(), false
 	g.state = "human"
 	g.armLocked()
 	return nil
@@ -267,17 +287,54 @@ func (g *DesktopControlGate) armLocked() {
 	if g.heartbeat.Before(end) {
 		end = g.heartbeat
 	}
+	if idle := g.inputAt.Add(DesktopInputIdleRelease); g.held && idle.Before(end) {
+		end = idle
+	}
 	epoch, lease := g.epoch, g.lease
 	g.timer = time.AfterFunc(time.Until(end), func() {
 		g.mu.Lock()
-		due := g.epoch == epoch && g.lease == lease && g.state == "human" && (!time.Now().Before(g.until) || !time.Now().Before(g.heartbeat))
+		now := time.Now()
+		current := g.epoch == epoch && g.lease == lease && g.state == "human"
+		due := current && (!now.Before(g.until) || !now.Before(g.heartbeat))
+		idle := current && !due && g.held && !now.Before(g.inputAt.Add(DesktopInputIdleRelease))
 		g.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
 		if due {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
 			_ = g.release(ctx, epoch, lease, false, true)
+		} else if idle {
+			g.releaseIdle(ctx, epoch, lease)
 		}
 	})
+}
+
+// releaseIdle releases the keys and buttons of a lease whose media channel
+// went quiet; the lease stays for the controller to come back. A release
+// that fails blocks input like a failed input does.
+func (g *DesktopControlGate) releaseIdle(ctx context.Context, epoch uint64, lease string) {
+	if g.lock(ctx) != nil {
+		return
+	}
+	defer g.unlock()
+	g.mu.Lock()
+	idle := !g.closed && g.epoch == epoch && g.lease == lease && g.state == "human" && g.held &&
+		!time.Now().Before(g.inputAt.Add(DesktopInputIdleRelease))
+	g.mu.Unlock()
+	if !idle {
+		return
+	}
+	err := g.native.ReleaseAll(ctx)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.epoch != epoch || g.lease != lease || g.state != "human" {
+		return
+	}
+	if err != nil {
+		g.state = "blocked"
+		return
+	}
+	g.held = false
+	g.armLocked()
 }
 func (g *DesktopControlGate) Release(ctx context.Context, epoch uint64, lease string, resume bool) error {
 	return g.release(ctx, epoch, lease, resume, false)
@@ -293,7 +350,7 @@ func (g *DesktopControlGate) release(ctx context.Context, epoch uint64, lease st
 		// A lease that is no longer current holds no input: releasing it is
 		// done. Handing it back would resume the Agent under another lease.
 		if resume {
-			return ErrDesktopControl
+			return leaseNotCurrent()
 		}
 		return nil
 	}
@@ -327,7 +384,9 @@ func (g *DesktopControlGate) release(ctx context.Context, epoch uint64, lease st
 		allowed := (!resume || g.resume) && !g.dropPending
 		g.mu.Unlock()
 		if !allowed {
-			return ErrDesktopControl
+			// Released without handback (expired, or its controller went
+			// away): handing it back now is refused for good.
+			return leaseNotCurrent()
 		}
 		return nil
 	}
@@ -401,6 +460,14 @@ func (g *DesktopControlGate) release(ctx context.Context, epoch uint64, lease st
 	g.resume = resume
 	return nil
 }
+
+// leaseNotCurrent refuses a release or handback of a lease the gate no
+// longer holds for a controller (current_lease_mismatch, like a renew).
+func leaseNotCurrent() error {
+	now := time.Now()
+	return rejectDesktopControl(ErrDesktopControl, "current_lease_mismatch", now, now)
+}
+
 func (g *DesktopControlGate) Close() {
 	g.mu.Lock()
 	g.closed = true
@@ -542,6 +609,8 @@ func (g *DesktopControlGate) restoreDesktop(ctx context.Context) {
 
 // HumanInput receives the authenticated LiveKit participant identity from the
 // capture host, never from the payload. Heartbeats cannot extend the platform lease.
+// Input or a heartbeat keeps the controller live (DesktopControllerLiveness)
+// and its held keys and buttons held (DesktopInputIdleRelease).
 func (g *DesktopControlGate) HumanInput(ctx context.Context, epoch uint64, lease, identity string, seq uint64, event DesktopInputEvent) error {
 	if err := validateDesktopInput(event); err != nil {
 		return err
@@ -557,7 +626,15 @@ func (g *DesktopControlGate) HumanInput(ctx context.Context, epoch uint64, lease
 	var cancel context.CancelFunc
 	if valid {
 		g.lastSeq = seq
-		g.heartbeat = time.Now().Add(5 * time.Second)
+		g.heartbeat = time.Now().Add(DesktopControllerLiveness)
+		g.inputAt = time.Now()
+		switch event.Type {
+		case "heartbeat", "resize":
+		case "release_all":
+			g.held = false
+		default:
+			g.held = true
+		}
 		g.armLocked()
 		if event.Type != "heartbeat" && (event.Type != "resize" || canResize) {
 			deadline := g.until
@@ -650,7 +727,8 @@ func (g *DesktopControlGate) Heartbeat(epoch uint64, lease, identity string) err
 	if g.closed || g.state != "human" || g.epoch != epoch || g.lease != lease || g.identity != identity || !time.Now().Before(g.until) || !time.Now().Before(g.heartbeat) {
 		return ErrDesktopControl
 	}
-	g.heartbeat = time.Now().Add(5 * time.Second)
+	g.heartbeat = time.Now().Add(DesktopControllerLiveness)
+	g.inputAt = time.Now()
 	g.armLocked()
 	if worker, ok := g.native.(*nativeInputProcess); ok {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)

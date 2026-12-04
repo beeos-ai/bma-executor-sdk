@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.38.0
+
+- Go: `DesktopControlGate` keeps a human lease while its controller shows life at most `DesktopControllerLiveness` (15 s) apart — input or a heartbeat on the media channel, **or a platform renew** of the lease — instead of 5 s of media-channel heartbeats only. A controller whose media channel joins slowly (5–10 s on a flaky network) or drops for a few seconds keeps control; before, the gate released it after 5 s and every later renew was refused with `current_lease_mismatch`. The 15 s follow LiveKit's own disconnect timeout (5 s pings, 15 s timeout).
+- Go: held keys and buttons are released after `DesktopInputIdleRelease` (5 s) without input or a heartbeat on the media channel, while the lease stays; the controller's input is admitted again when it comes back. A platform renew does not keep them held.
+- Go: a handback of a lease the gate already released without handback (or of a lease that is not current) is refused with `data.reason` `current_lease_mismatch`, like a renew of it; the platform answers it with a definitive `409 lease_expired`.
+
 ## 1.37.0
 
 - Core read: a page is at most 2000 lines (`ReadLineLimit`, as Claude Code's Read and Codex's read_file) and 128 KiB (`ReadByteLimit`, was the 48 KiB bash inline limit); a view that ends before the file closes with `[Lines a-b of N. The file continues: read again with offset=b+1.]` (a line longer than the page is shown cut and says so). Before, a file over 48 KiB was cut silently, and the model read it again and again in pieces.
