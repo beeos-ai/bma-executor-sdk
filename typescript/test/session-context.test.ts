@@ -93,6 +93,7 @@ test('RpcError.withReason and ErrorReason match the Go SDK', () => {
       LocalConfirmationExpired: 'local_confirmation_expired',
       SpawnFailed: 'spawn_failed',
       ProcessIdSpecMismatch: 'process_id_spec_mismatch',
+      SequenceReused: 'sequence_reused',
     },
   )
   const error = RpcError.withReason(Code.Forbidden, ErrorReason.SessionRejected, 'not this machine')

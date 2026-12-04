@@ -95,6 +95,7 @@ def test_error_reason_and_with_reason_match_go() -> None:
         "LocalConfirmationExpired": "local_confirmation_expired",
         "SpawnFailed": "spawn_failed",
         "ProcessIdSpecMismatch": "process_id_spec_mismatch",
+        "SequenceReused": "sequence_reused",
     }
     error = bx.RPCError.with_reason(JsonRpcErrorCode.Forbidden, bx.ErrorReason.SessionRejected, "not this machine")
     assert error.to_wire() == {"code": -32001, "message": "not this machine", "data": {"reason": "session_rejected"}}
