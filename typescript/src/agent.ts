@@ -490,6 +490,8 @@ class AgentSession {
         return await call()
       } catch (error) {
         if (error instanceof RpcError && error.data?.retryable !== true && error.code !== JsonRpcErrorCode.ExecutorBusy) throw error
+        // A conflict naming expected_sequence (a gap or a reused sequence) is the caller's to resync, retryable or not.
+        if (error instanceof RpcError && error.code === JsonRpcErrorCode.Conflict && Number(error.data?.expected_sequence) > 0) throw error
         if (error instanceof ClientStoppedError || this.host.stopSignal.aborted) throw error
       }
       const waits: Array<Promise<unknown>> = [registered]

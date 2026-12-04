@@ -557,6 +557,11 @@ class _AgentSession:
             except RPCError as error:
                 if not error.retryable and error.code != JsonRpcErrorCode.ExecutorBusy:
                     raise
+                # A conflict naming expected_sequence (a gap or a reused
+                # sequence) is the caller's to resync, retryable or not.
+                expected = (error.data or {}).get("expected_sequence") if error.code == JsonRpcErrorCode.Conflict else None
+                if isinstance(expected, int) and expected > 0:
+                    raise
             except (NotConnectedError, TimeoutError):
                 pass
             if client._stopped:  # noqa: SLF001

@@ -1190,7 +1190,10 @@ func (s *agentSession) callUntilConnected(ctx context.Context, call func(context
 		var rpcErr *RPCError
 		if errors.As(err, &rpcErr) {
 			retryable := rpcErr.Data != nil && rpcErr.Data.Retryable
-			if !retryable && rpcErr.Code != CodeExecutorBusy {
+			// A conflict naming expected_sequence (a gap or a reused
+			// sequence) is the caller's to resync, retryable or not.
+			resync := rpcErr.Code == CodeConflict && rpcErr.Data != nil && rpcErr.Data.ExpectedSequence > 0
+			if resync || !retryable && rpcErr.Code != CodeExecutorBusy {
 				return err
 			}
 		}
