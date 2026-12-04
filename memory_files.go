@@ -132,7 +132,7 @@ func (f *SessionFiles) syncSession(ctx context.Context, client *Client, sessionI
 	if manifest.SessionID != sessionID {
 		return fmt.Errorf("session files belong to %q, not %q", manifest.SessionID, sessionID)
 	}
-	session.setAnchor(client, token)
+	session.setAnchor(client, token, f.now())
 	if f.opts.Mounter != nil {
 		if session.mountedAt.IsZero() {
 			// Not mounted yet (no process of the session ran here): the

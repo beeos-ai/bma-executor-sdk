@@ -120,6 +120,8 @@ type SessionFiles struct {
 	// started holds the process ids whose start already synced, so a
 	// replayed process.start does not sync again.
 	started sync.Map
+	// now is the wall clock anchors are aged on (a variable for tests).
+	now func() time.Time
 }
 
 type fileSession struct {
@@ -138,11 +140,22 @@ type fileSession struct {
 	// client and anchor (the session's latest process or session_files.sync
 	// download_token) authorize requests.
 	// Writers hold mu and anchorMu; a mount's reads take only anchorMu.
-	client     *Client
-	anchor     string
-	anchorMu   sync.Mutex
+	client   *Client
+	anchor   string
+	anchorMu sync.Mutex
+	// anchoredAt is when the anchor was received, on the wall clock: the
+	// platform's anchor lifetime runs while a paused machine's monotonic
+	// clock stands still.
 	anchoredAt time.Time
-	lastActive time.Time
+	// anchorExpired: the platform answered the anchor's renewal 404 (it
+	// expired); the session's files need a fresh anchor (its next process or
+	// session_files.sync) and the anchor is not renewed again.
+	anchorExpired bool
+	// renewFailures counts the failed renewals of the anchor since it was
+	// received; the next try waits until renewAfter.
+	renewFailures int
+	renewAfter    time.Time
+	lastActive    time.Time
 	// mountedAt is when the session was first mounted (zero: copied);
 	// mountedFiles and mountedStores are what its mounts show.
 	mountedAt     time.Time
@@ -203,7 +216,7 @@ func NewSessionFiles(opts SessionFilesOptions) (*SessionFiles, error) {
 		return nil, fmt.Errorf("bmaexecutor: create session files root: %w", err)
 	}
 	return &SessionFiles{root: root, maxOutputBytes: opts.MaxOutputBytes, runAs: opts.RunAs, onLog: opts.OnLog, opts: opts,
-		sessions: map[string]*fileSession{}, running: map[string]int{}}, nil
+		sessions: map[string]*fileSession{}, running: map[string]int{}, now: wallClock}, nil
 }
 
 // Root is the advertised capabilities.session_files.root.
@@ -341,7 +354,7 @@ func (f *SessionFiles) prepare(ctx context.Context, client *Client, sessionID, p
 	session := f.session(sessionID)
 	session.mu.Lock()
 	defer session.mu.Unlock()
-	session.setAnchor(client, processID)
+	session.setAnchor(client, processID, f.now())
 	session.lastActive = time.Now()
 	if err := session.unparkMemoryLocked(); err != nil {
 		f.log(LogWarn, "parked memory bases of "+sessionID+" not read", err)

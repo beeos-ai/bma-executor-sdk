@@ -210,6 +210,87 @@ func TestSessionFilesMountModeRenewsAndUnmountsIdle(t *testing.T) {
 	}
 }
 
+// A machine paused for longer than the anchor lifetime: the executor ages
+// its anchor on the wall clock, so the first renewal after the pause is sent;
+// the platform answers 404 (the anchor expired) and later scans do not send
+// it again. The session_files.sync the platform sends when the executor
+// registers again brings a fresh anchor: reads name it and succeed, and it is
+// renewed when due. A transient renewal failure is retried after a growing
+// backoff, not on every scan.
+func TestSessionFilesMountModeAnchorAfterAPause(t *testing.T) {
+	daemon, mounter := mountDaemon(), &fakeMounter{}
+	h, files, _ := newMountHarness(t, daemon, mounter)
+	clock := time.Unix(1_800_000_000, 0)
+	files.now = func() time.Time { return clock }
+	startIn(t, h, "proc_a", "sesn_a", "true")
+	session := files.session("sesn_a")
+	if strings.Contains(wallClock().String(), "m=") {
+		t.Fatal("the wall clock carries a monotonic reading")
+	}
+	renewals := func() int {
+		daemon.mu.Lock()
+		defer daemon.mu.Unlock()
+		return daemon.renewals
+	}
+	scan := func() {
+		files.renewAnchors(testContext(t), []*fileSession{session})
+		clock = clock.Add(sessionFilesScanInterval)
+	}
+
+	clock = clock.Add(35 * time.Minute) // paused: the platform's anchor expired meanwhile
+	daemon.update(func() { delete(daemon.processes, "proc_a") })
+	for range 5 {
+		scan()
+	}
+	if renewals() != 1 || !session.anchorExpired {
+		t.Fatalf("renewals after the pause = %d (expired %v), want 1", renewals(), session.anchorExpired)
+	}
+
+	daemon.update(func() { daemon.processes["prc_resume"] = "sesn_a" })
+	var result SessionFilesSyncResult
+	noErr(t, h.executor.Call(testContext(t), MethodSessionFilesSync,
+		SessionFilesSyncParams{AgentSessionID: "sesn_a", DownloadToken: "prc_resume"}, &result))
+	if result.State != "synced" || session.anchor != "prc_resume" || session.anchorExpired {
+		t.Fatalf("sync = %+v, anchor %s expired %v", result, session.anchor, session.anchorExpired)
+	}
+	body, err := mounter.last(t).Source.Upload(testContext(t), "res_a", 0, -1)
+	noErr(t, err)
+	b, _ := io.ReadAll(body)
+	_ = body.Close()
+	if string(b) != "alphabet" {
+		t.Fatalf("read after the pause = %q", b)
+	}
+	scan()
+	if renewals() != 1 {
+		t.Fatal("renewed a fresh anchor")
+	}
+	clock = clock.Add(sessionAnchorRenewal)
+	scan()
+	if renewals() != 2 || session.anchor != "prc_renewed2" {
+		t.Fatalf("renewals %d, anchor %s", renewals(), session.anchor)
+	}
+
+	clock = clock.Add(sessionAnchorRenewal)
+	daemon.update(func() { daemon.failRenewals = 2 })
+	scan() // fails: next try after 15 s
+	scan()
+	if renewals() != 3 {
+		t.Fatalf("renewals within the backoff = %d, want 3", renewals())
+	}
+	clock = clock.Add(anchorRetryFirst)
+	scan() // fails again: next try after 30 s
+	clock = clock.Add(anchorRetryFirst)
+	scan()
+	if renewals() != 4 {
+		t.Fatalf("renewals within the doubled backoff = %d, want 4", renewals())
+	}
+	clock = clock.Add(anchorRetryFirst)
+	scan()
+	if renewals() != 5 || session.anchor != "prc_renewed5" {
+		t.Fatalf("renewals %d, anchor %s", renewals(), session.anchor)
+	}
+}
+
 // An executor whose probe failed copies and reports why.
 func TestSessionFilesReportsMountUnavailable(t *testing.T) {
 	files, err := NewSessionFiles(SessionFilesOptions{Root: t.TempDir(), MountUnavailable: "open /dev/fuse: no such file"})
