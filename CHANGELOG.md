@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.40.0
+
+- Go: a mounted session's anchor is aged on the wall clock. Before, its age used the monotonic clock, which stands still while a machine is paused, so after a pause longer than the platform's 30-minute anchor lifetime the executor still thought its anchor fresh.
+- Go: an anchor renewal the platform answers `404` (the anchor expired) is final: the executor logs that the session's files need a fresh anchor and does not renew that anchor again; the session's next process start or `session_files.sync` brings one (the platform sends `session_files.sync` for every session resumed by `executor.register`). Before, it sent the renewal again on every scan (2 s) for as long as the session stayed active. Other renewal failures are retried after 15 s, doubling up to 2 min, instead of on every scan.
+
 ## 1.39.0
 
 - Go, TypeScript, Python: an agent event the platform refuses with `-32013` and `data.reason` `sequence_reused` (it holds another event at that sequence: the executor numbered new events from a sequence it had already used) is numbered, with every later unacked event, from `data.expected_sequence`, also when that lies past the event's own sequence. Before, an `expected_sequence` past the head always meant "stored", so such events were dropped.
