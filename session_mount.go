@@ -272,12 +272,20 @@ func (f *SessionFiles) owner(sessionID string) (MountOwner, error) {
 }
 
 // renewAnchors renews the anchor of every mounted session whose anchor is
-// older than sessionAnchorRenewal. A refused renewal (the anchor expired)
-// keeps the anchor; the session's next process or sync brings a fresh one.
+// older than sessionAnchorRenewal on the wall clock. A renewal answered 404
+// (the anchor expired, typically during a pause of the machine) is final: the
+// anchor is not renewed again and the session's files wait for a fresh one,
+// from the session's next process or session_files.sync (the platform sends
+// one for every session the executor resumes on registering again). Any other
+// failure is retried after a backoff of anchorRetryFirst doubling up to
+// anchorRetryMax.
 func (f *SessionFiles) renewAnchors(ctx context.Context, sessions []*fileSession) {
 	for _, s := range sessions {
+		now := f.now()
 		s.mu.Lock()
-		client, anchor, due := s.client, s.anchor, !s.mountedAt.IsZero() && time.Since(s.anchoredAt) >= sessionAnchorRenewal
+		client, anchor := s.client, s.anchor
+		due := !s.mountedAt.IsZero() && !s.anchorExpired && now.Sub(s.anchoredAt) >= sessionAnchorRenewal &&
+			!now.Before(s.renewAfter)
 		s.mu.Unlock()
 		if !due || client == nil {
 			continue
@@ -288,24 +296,49 @@ func (f *SessionFiles) renewAnchors(ctx context.Context, sessions []*fileSession
 		}
 		err := client.daemonPostJSON(renewCtx, "/processes/"+url.PathEscape(anchor)+"/session-anchors", &answer)
 		cancel()
-		if err != nil || !sessionIDPattern.MatchString(answer.ProcessID) {
-			f.log(LogWarn, "renew the session files anchor of "+s.id, err)
-			continue
+		var refused *DaemonHTTPError
+		expired := errors.As(err, &refused) && refused.StatusCode == http.StatusNotFound
+		if err == nil && !sessionIDPattern.MatchString(answer.ProcessID) {
+			err = fmt.Errorf("the platform answered anchor %q", answer.ProcessID)
 		}
 		s.mu.Lock()
-		if s.anchor == anchor { // no process or sync brought a newer one meanwhile
-			s.setAnchor(client, answer.ProcessID)
+		switch {
+		case s.anchor != anchor: // a process or sync brought a newer one meanwhile
+		case expired:
+			s.anchorExpired = true
+			f.log(LogWarn, "the session files anchor of "+s.id+" expired; its files need a fresh anchor "+
+				"(the session's next process or session_files.sync)", err)
+		case err != nil:
+			s.renewFailures++
+			s.renewAfter = now.Add(min(anchorRetryFirst<<min(s.renewFailures-1, 4), anchorRetryMax))
+			f.log(LogWarn, "renew the session files anchor of "+s.id, err)
+		default:
+			s.setAnchor(client, answer.ProcessID, f.now())
 		}
 		s.mu.Unlock()
 	}
 }
 
-// setAnchor records the anchor content requests name from now on.
-func (s *fileSession) setAnchor(client *Client, anchor string) {
+// The backoff of a failed renewal other than 404: the first retry after
+// anchorRetryFirst, doubling up to anchorRetryMax, well within the anchor's
+// lifetime after the renewal falls due.
+const (
+	anchorRetryFirst = 15 * time.Second
+	anchorRetryMax   = 2 * time.Minute
+)
+
+// setAnchor records the anchor content requests name from now on, received
+// at (wall clock).
+func (s *fileSession) setAnchor(client *Client, anchor string, at time.Time) {
 	s.anchorMu.Lock()
 	defer s.anchorMu.Unlock()
-	s.client, s.anchor, s.anchoredAt = client, anchor, time.Now()
+	s.client, s.anchor, s.anchoredAt = client, anchor, at
+	s.anchorExpired, s.renewFailures, s.renewAfter = false, 0, time.Time{}
 }
+
+// wallClock is the time without its monotonic reading, so durations measured
+// from it include the time a paused machine stood still.
+func wallClock() time.Time { return time.Now().Round(0) }
 
 // Stats are the mounter's counters, or the probe's error.
 func (f *SessionFiles) Stats() *SessionFilesStats {
