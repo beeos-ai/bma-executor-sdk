@@ -35,7 +35,10 @@ type resyncPlatform struct {
 	// failures answers the n-th session.event (0-based) with an error instead of storing it.
 	failures map[int]JSONRPCError
 	// refuse lists event types refused for good, every time.
-	refuse  map[string]bool
+	refuse map[string]bool
+	// reused: the platform holds other events at every sequence up to acked
+	// (the executor numbers from a sequence it already used).
+	reused  bool
 	changed chan struct{}
 }
 
@@ -63,6 +66,10 @@ func (p *resyncPlatform) answer(params agentSessionEventParams) (any, *JSONRPCEr
 	}
 	if p.refuse[kind] {
 		return nil, &JSONRPCError{Code: CodeInvalidParams, Message: "bad event"}
+	}
+	if params.Sequence <= p.acked && p.reused {
+		return nil, &JSONRPCError{Code: CodeConflict, Message: ReasonSequenceReused,
+			Data: &JSONRPCErrorData{ExpectedSequence: p.acked + 1, Reason: ReasonSequenceReused, Retryable: true}}
 	}
 	if params.Sequence <= p.acked {
 		return agentSessionEventResult{Accepted: true, EventID: params.EventID, AckedSequence: p.acked}, nil
@@ -293,4 +300,26 @@ func equalInt64s(a, b []int64) bool {
 		}
 	}
 	return true
+}
+
+// 12-04: the platform kept acked_sequence 3 of other events while the
+// executor numbered from 1 again; the reused-sequence answer renumbers every
+// event from expected_sequence, past its own, and none is dropped.
+func TestAgentEventReusedSequenceRenumbersPastIt(t *testing.T) {
+	platform := newResyncPlatform()
+	platform.acked = 3
+	platform.reused = true
+	release := make(chan struct{})
+	close(release)
+	runResync(t, platform, release)
+	platform.waitFor(t, "idle", platform.hasIdle)
+	platform.mu.Lock()
+	defer platform.mu.Unlock()
+	want := []string{AgentEventTypeSessionStatusRunning, AgentEventTypeAgentMessage, AgentEventTypeAgentToolUse, AgentEventTypeAgentMessage, AgentEventTypeSessionStatusIdle}
+	if got := platform.kinds(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("stored = %v, want %v", got, want)
+	}
+	if got := platform.sequences(); !equalInt64s(got, []int64{4, 5, 6, 7, 8}) {
+		t.Fatalf("sequences = %v", got)
+	}
 }

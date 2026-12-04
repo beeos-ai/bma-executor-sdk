@@ -25,6 +25,8 @@ class FakeHost implements AgentHost {
   failures = new Map<number, RpcError>()
   /** Types refused for good, every time. */
   refuse = new Set<string>()
+  /** The platform holds other events at every sequence up to acked (the executor reused them). */
+  reused = false
   private calls = 0
   private readonly stop = new AbortController()
   readonly stopSignal = this.stop.signal
@@ -36,6 +38,13 @@ class FakeHost implements AgentHost {
     const failure = this.failures.get(this.calls++)
     if (failure) throw failure
     if (this.refuse.has(String(p.event.type))) throw new RpcError(JsonRpcErrorCode.InvalidParams, 'bad event')
+    if (p.sequence <= this.acked && this.reused) {
+      throw new RpcError(JsonRpcErrorCode.Conflict, 'sequence_reused', {
+        retryable: true,
+        expected_sequence: this.acked + 1,
+        reason: 'sequence_reused',
+      })
+    }
     if (p.sequence <= this.acked) return { accepted: true, acked_sequence: this.acked } as never
     if (p.sequence !== this.acked + 1) {
       throw new RpcError(JsonRpcErrorCode.Conflict, 'conflict', { retryable: false, expected_sequence: this.acked + 1 })
@@ -148,6 +157,25 @@ test('a permanent rejection ends the turn at that sequence: session.error + stat
     release()
     await new Promise((resolve) => setTimeout(resolve, 50))
     assert.equal(host.stored.length, 4, 'nothing of the ended turn follows')
+  } finally {
+    host.end()
+  }
+})
+
+test('a reused-sequence answer renumbers the events from expected_sequence, past their own (none dropped)', async () => {
+  const host = new FakeHost()
+  // 12-04: the platform kept acked_sequence 3 of other events; this executor numbers from 1 again.
+  host.acked = 3
+  host.reused = true
+  try {
+    await run(host)
+    await waitFor(() => host.stored.some((s) => s.type === 'session.status_idle'))
+    assert.deepEqual(
+      host.stored.map((s) => s.type),
+      ['session.status_running', 'agent.message', 'agent.tool_use', 'agent.message', 'session.status_idle'],
+    )
+    assert.deepEqual(host.stored.map((s) => s.sequence), [4, 5, 6, 7, 8])
+    assert.equal(host.sent[0], 1, 'first sent as 1 and refused as reused')
   } finally {
     host.end()
   }

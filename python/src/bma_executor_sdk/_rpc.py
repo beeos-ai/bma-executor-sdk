@@ -79,6 +79,8 @@ class ErrorReason(str, Enum):
     """The process could not be started."""
     ProcessIdSpecMismatch = "process_id_spec_mismatch"
     """A process.start replay changed the spec of an existing process id."""
+    SequenceReused = "sequence_reused"
+    """A session.event conflict: an agent event at or below acked_sequence the platform does not hold; renumber from expected_sequence."""
 
 
 METADATA_AGENT_SESSION_ID = "agent_session_id"

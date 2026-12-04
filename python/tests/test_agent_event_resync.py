@@ -26,6 +26,8 @@ class FakeClient:
         """Answers the n-th call (0-based) with an error instead of storing it."""
         self.refuse: set[str] = set()
         """Event types refused for good, every time."""
+        self.reused = False
+        """The platform holds other events at every sequence up to acked (the executor reused them)."""
         self.calls = 0
         self._registered = asyncio.Event()
         self._registered.set()
@@ -43,6 +45,12 @@ class FakeClient:
             raise self.failures[call]
         if params["event"]["type"] in self.refuse:
             raise bx.RPCError(JsonRpcErrorCode.InvalidParams, "bad event")
+        if params["sequence"] <= self.acked and self.reused:
+            raise bx.RPCError(
+                JsonRpcErrorCode.Conflict,
+                "sequence_reused",
+                {"retryable": True, "expected_sequence": self.acked + 1, "reason": "sequence_reused"},
+            )
         if params["sequence"] <= self.acked:
             return {"accepted": True, "acked_sequence": self.acked}
         if params["sequence"] != self.acked + 1:
@@ -165,5 +173,22 @@ async def test_permanent_rejection_ends_the_turn_at_that_sequence() -> None:
         release.set()
         await asyncio.sleep(0.05)
         assert len(client.stored) == 4, "nothing of the ended turn follows"
+    finally:
+        await client.close()
+
+
+async def test_reused_sequence_answer_renumbers_past_its_own() -> None:
+    # 12-04: the platform kept acked_sequence 3 of other events; this executor numbers from 1 again.
+    client = FakeClient()
+    client.acked = 3
+    client.reused = True
+    release = asyncio.Event()
+    release.set()
+    try:
+        await run(client, release)
+        await wait_for(lambda: has_idle(client))
+        assert client.types() == ["session.status_running", "agent.message", "agent.tool_use", "agent.message", "session.status_idle"]
+        assert client.sequences() == [4, 5, 6, 7, 8], "none is dropped"
+        assert client.sent[0] == 1, "first sent as 1 and refused as reused"
     finally:
         await client.close()
