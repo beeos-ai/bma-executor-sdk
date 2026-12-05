@@ -300,6 +300,14 @@ export interface BashInput {
   env?: Record<string, string>
 }
 
+/** Requests a one-time write decision before launching this command. Approval is specific to the original process and scope. */
+export interface BashWriteApproval {
+  scope: 'file' | 'workspace'
+  /** The file path for scope file. Omit for scope workspace, which is confined to the existing task workspace. */
+  path?: string
+  reason: string
+}
+
 /** Executor capability object. The server only sends a method to an executor that advertised its capability; otherwise the executor answers -32012 capability_unavailable. */
 export interface Capabilities {
   shell?: ShellCapability
@@ -1192,6 +1200,8 @@ export interface ProcessCapability {
   git_credentials?: boolean
   /** Accepts process.start package_install. */
   package_install?: boolean
+  /** Accepts process.start write_approval and holds the launch for the matching one-time decision. */
+  write_approval?: boolean
   /** Contract 2.15.0. The longest this executor holds a process.start for the consent of the person at the computer (for example its desktop app allowing a screen capture) before it starts or refuses the process. The harness waits that much longer than its request timeout (30 s) for the process.start answer, at most 600000 ms more. Absent: the executor answers process.start without such a hold. */
   consent_wait_ms?: number
 }
@@ -1933,7 +1943,7 @@ export interface WebSearchInput {
   allowed_domains?: Array<string>
   /** No results from these domains and their subdomains; not with allowed_domains. */
   blocked_domains?: Array<string>
-  /** Language and country to favor (zh-CN, en-US). */
+  /** Language and country to favor (en-US, de-DE). */
   locale?: string
 }
 
@@ -2277,6 +2287,8 @@ export interface ProcessStartParams {
   package_install?: ProcessPackageInstall
   /** Installs a per-process Git credential helper for https://github.com that fetches short-lived tokens for this process while it runs. Requires capability process.git_credentials. */
   git_credentials?: boolean
+  /** Requests a one-time write decision before starting this agent command. Requires process.write_approval and is part of the process specification for idempotency. */
+  write_approval?: BashWriteApproval
 }
 
 /** Params object of process.read. */

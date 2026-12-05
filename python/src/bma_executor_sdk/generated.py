@@ -195,6 +195,12 @@ class BashInput(TypedDict):
     timeout_ms: NotRequired[int]
     env: NotRequired[dict[str, str]]
 
+class BashWriteApproval(TypedDict):
+    """Requests a one-time write decision before launching this command. Approval is specific to the original process and scope."""
+    scope: Literal["file", "workspace"]
+    path: NotRequired[str]
+    reason: str
+
 class Capabilities(TypedDict):
     """Executor capability object. The server only sends a method to an executor that advertised its capability; otherwise the executor answers -32012 capability_unavailable."""
     shell: NotRequired[ShellCapability]
@@ -832,6 +838,7 @@ class ProcessCapability(TypedDict):
     file_transfer: NotRequired[bool]
     git_credentials: NotRequired[bool]
     package_install: NotRequired[bool]
+    write_approval: NotRequired[bool]
     consent_wait_ms: NotRequired[int]
 
 class ProcessFileTransfer(TypedDict):
@@ -1615,6 +1622,7 @@ class ProcessStartParams(TypedDict):
     file_transfer: NotRequired[ProcessFileTransfer]
     package_install: NotRequired[ProcessPackageInstall]
     git_credentials: NotRequired[bool]
+    write_approval: NotRequired[BashWriteApproval]
 
 class ProcessReadParams(TypedDict):
     "Params object of process.read."

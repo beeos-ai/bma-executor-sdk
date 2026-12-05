@@ -269,6 +269,14 @@ type BashInput struct {
 	Env map[string]string `json:"env,omitempty"`
 }
 
+// BashWriteApproval Requests a one-time write decision before launching this command. Approval is specific to the original process and scope.
+type BashWriteApproval struct {
+	Scope string `json:"scope"`
+	// The file path for scope file. Omit for scope workspace, which is confined to the existing task workspace.
+	Path   string `json:"path,omitempty"`
+	Reason string `json:"reason"`
+}
+
 // Capabilities Executor capability object. The server only sends a method to an executor that advertised its capability; otherwise the executor answers -32012 capability_unavailable.
 type Capabilities struct {
 	Shell       *ShellCapability `json:"shell,omitempty"`
@@ -1123,6 +1131,8 @@ type ProcessCapability struct {
 	GitCredentials bool `json:"git_credentials,omitempty"`
 	// Accepts process.start package_install.
 	PackageInstall bool `json:"package_install,omitempty"`
+	// Accepts process.start write_approval and holds the launch for the matching one-time decision.
+	WriteApproval bool `json:"write_approval,omitempty"`
 	// Contract 2.15.0. The longest this executor holds a process.start for the consent of the person at the computer (for example its desktop app allowing a screen capture) before it starts or refuses the process. The harness waits that much longer than its request timeout (30 s) for the process.start answer, at most 600000 ms more. Absent: the executor answers process.start without such a hold.
 	ConsentWaitMS int64 `json:"consent_wait_ms,omitempty"`
 }
@@ -1811,7 +1821,7 @@ type WebSearchInput struct {
 	AllowedDomains []string `json:"allowed_domains,omitempty"`
 	// No results from these domains and their subdomains; not with allowed_domains.
 	BlockedDomains []string `json:"blocked_domains,omitempty"`
-	// Language and country to favor (zh-CN, en-US).
+	// Language and country to favor (en-US, de-DE).
 	Locale string `json:"locale,omitempty"`
 }
 
@@ -2264,6 +2274,8 @@ type ProcessStartParams struct {
 	PackageInstall *ProcessPackageInstall `json:"package_install,omitempty"`
 	// Installs a per-process Git credential helper for https://github.com that fetches short-lived tokens for this process while it runs. Requires capability process.git_credentials.
 	GitCredentials bool `json:"git_credentials,omitempty"`
+	// Requests a one-time write decision before starting this agent command. Requires process.write_approval and is part of the process specification for idempotency.
+	WriteApproval *BashWriteApproval `json:"write_approval,omitempty"`
 }
 
 // ProcessReadParams is the params object of process.read.

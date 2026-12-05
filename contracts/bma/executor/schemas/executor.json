@@ -159,6 +159,10 @@
           "type": "boolean",
           "description": "Accepts process.start package_install."
         },
+        "write_approval": {
+          "type": "boolean",
+          "description": "Accepts process.start write_approval and holds the launch for the matching one-time decision."
+        },
         "consent_wait_ms": {
           "type": "integer",
           "minimum": 1,
