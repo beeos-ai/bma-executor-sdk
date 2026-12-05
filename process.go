@@ -95,6 +95,8 @@ type LaunchRequest struct {
 	ToolCallID string
 	// WritePath is the additional file a local bash call asks to write.
 	WritePath string
+	// WriteApproval is the scoped write approval request for a remote process.
+	WriteApproval *BashWriteApproval
 	// PackageInstall is set for a process.start package_install and nil for
 	// a command. Argv, Cwd and Env are then the installer's fixed command
 	// (PackageInstallCommand): the hook may wrap it, change its environment
@@ -196,6 +198,8 @@ type ProcessOptions struct {
 	// longer for the answer instead of ending the call as an unknown outcome.
 	// Zero: Launch never waits for a person.
 	ConsentWait time.Duration
+	// BashWriteApproval opts Launch in to process.start write approval requests.
+	BashWriteApproval bool
 	// SessionFiles syncs each agent session's files below its root, which
 	// is advertised as capabilities.session_files.root; see SessionFiles.
 	SessionFiles *SessionFiles
@@ -217,6 +221,7 @@ func NewProcessCapability(core *Core, opts ProcessOptions) Capability {
 				Enabled: true, MaxProcesses: MaxProcessesPerSession, BufferBytes: ProcessBufferBytes,
 				PTY: ptySupported, FileTransfer: opts.FileTransfer != nil, GitCredentials: opts.GitCredentials != nil,
 				PackageInstall: opts.PackageInstaller != nil, ConsentWaitMS: opts.ConsentWait.Milliseconds(),
+				WriteApproval: opts.BashWriteApproval && opts.Launch != nil,
 			}
 			if opts.SessionFiles != nil {
 				capabilities.SessionFiles = &SessionFilesCapability{Root: opts.SessionFiles.Root(), Memory: true,
@@ -418,8 +423,10 @@ func (p *process) snapshot() ProcessState {
 }
 
 type processTable struct {
-	mu        sync.Mutex
-	processes map[string]*process
+	mu               sync.Mutex
+	processes        map[string]*process
+	writeStarts      map[string]*writeStart
+	endedWriteStarts []string
 }
 
 func (t *processTable) get(id string) (*process, error) {
@@ -496,24 +503,30 @@ func validateStart(params ProcessStartParams) error {
 }
 
 func startSpecHash(params ProcessStartParams) string {
+	var approvalToolCall string
+	if params.WriteApproval != nil {
+		approvalToolCall = params.Metadata["tool_call_id"]
+	}
 	normalized, _ := json.Marshal(struct {
-		Argv           []string               `json:"argv"`
-		Cwd            string                 `json:"cwd"`
-		Env            map[string]string      `json:"env"`
-		Stdin          string                 `json:"stdin"`
-		Stderr         string                 `json:"stderr"`
-		TimeoutMS      int64                  `json:"timeout_ms"`
-		IOMode         string                 `json:"io_mode"`
-		FileTransfer   *ProcessFileTransfer   `json:"file_transfer"`
-		PackageInstall *ProcessPackageInstall `json:"package_install"`
-		GitCredentials bool                   `json:"git_credentials"`
+		Argv             []string               `json:"argv"`
+		Cwd              string                 `json:"cwd"`
+		Env              map[string]string      `json:"env"`
+		Stdin            string                 `json:"stdin"`
+		Stderr           string                 `json:"stderr"`
+		TimeoutMS        int64                  `json:"timeout_ms"`
+		IOMode           string                 `json:"io_mode"`
+		FileTransfer     *ProcessFileTransfer   `json:"file_transfer"`
+		PackageInstall   *ProcessPackageInstall `json:"package_install"`
+		GitCredentials   bool                   `json:"git_credentials"`
+		WriteApproval    *BashWriteApproval     `json:"write_approval,omitempty"`
+		ApprovalToolCall string                 `json:"approval_tool_call,omitempty"`
 	}{params.Argv, params.Cwd, params.Env, params.Stdin, params.Stderr, params.TimeoutMS,
-		params.IOMode, params.FileTransfer, params.PackageInstall, params.GitCredentials})
+		params.IOMode, params.FileTransfer, params.PackageInstall, params.GitCredentials, params.WriteApproval, approvalToolCall})
 	sum := sha256.Sum256(normalized)
 	return hex.EncodeToString(sum[:])
 }
 
-func (p *processes) start(ctx context.Context, req Request) (any, error) {
+func (p *processes) start(ctx context.Context, req Request) (result any, err error) {
 	var params ProcessStartParams
 	if err := decode(req.Params, &params); err != nil {
 		return nil, err
@@ -525,6 +538,15 @@ func (p *processes) start(ctx context.Context, req Request) (any, error) {
 	}
 	if err := validateStart(params); err != nil {
 		return nil, err
+	}
+	if raw, set := extra["write_approval"]; set {
+		if err := validateWriteStart(params, raw); err != nil {
+			return nil, err
+		}
+		if !p.opts.BashWriteApproval || p.opts.Launch == nil {
+			return nil, &RPCError{Code: CodeCapabilityUnavailable, Message: "write approval is not supported by this executor",
+				Data: &JSONRPCErrorData{Capability: "process.write_approval"}}
+		}
 	}
 	switch {
 	case params.IOMode == IOModePTY && !ptySupported:
@@ -543,16 +565,36 @@ func (p *processes) start(ctx context.Context, req Request) (any, error) {
 	session := req.Session
 	table := p.table(session)
 	hash := startSpecHash(params)
-	// A replay answers from the table; a new process is prepared (session
-	// files, Launch) outside the table lock, then checked again.
-	if state, done, err := p.existing(table, params, hash); done {
-		return state, err
+	existing, original, owned, err := table.beginStart(ctx, params, hash)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
+		return waitState(existing, params.WaitMS), nil
+	}
+	if original != nil {
+		if !owned {
+			return table.replayWriteStart(ctx, params, original)
+		}
+		defer func() { table.finishWriteStart(params.ProcessID, original, err) }()
+		ctx = original.ctx
 	}
 	plan, err := p.prepare(ctx, req, params)
+	if original != nil && ctx.Err() != nil {
+		return nil, writeStartCancelled()
+	}
 	if err != nil {
 		return nil, err
 	}
 	table.mu.Lock()
+	if pending := table.writeStarts[params.ProcessID]; pending != nil && pending != original {
+		table.mu.Unlock()
+		return nil, conflict(ReasonProcessIDSpecMismatch)
+	}
+	if original != nil && ctx.Err() != nil {
+		table.mu.Unlock()
+		return nil, writeStartCancelled()
+	}
 	if existing, ok := table.processes[params.ProcessID]; ok {
 		table.mu.Unlock()
 		if existing.specHash != hash {
@@ -578,24 +620,6 @@ func (p *processes) start(ctx context.Context, req Request) (any, error) {
 	}
 	go p.watch(session, table, proc, time.Duration(params.TimeoutMS)*time.Millisecond)
 	return waitState(proc, params.WaitMS), nil
-}
-
-// existing answers a replayed start, or a start the process limit refuses.
-// It waits for a replayed process outside the table lock.
-func (p *processes) existing(table *processTable, params ProcessStartParams, hash string) (any, bool, error) {
-	table.mu.Lock()
-	existing, ok := table.processes[params.ProcessID]
-	full := !ok && table.runningLocked() >= MaxProcessesPerSession
-	table.mu.Unlock()
-	switch {
-	case ok && existing.specHash != hash:
-		return nil, true, conflict(ReasonProcessIDSpecMismatch)
-	case ok:
-		return waitState(existing, params.WaitMS), true, nil
-	case full:
-		return nil, true, busy("process limit reached")
-	}
-	return nil, false, nil
 }
 
 // launchPlan is a prepared start: the process context and, for a command,
@@ -659,7 +683,7 @@ func (p *processes) prepare(ctx context.Context, req Request, params ProcessStar
 	}
 	spec, err := p.launch(ctx, LaunchRequest{
 		ProcessContext: plan.process, Argv: slices.Clone(plan.argv), Cwd: params.Cwd,
-		DefaultCwd: defaultCwd, Env: slices.Clone(plan.env),
+		DefaultCwd: defaultCwd, Env: slices.Clone(plan.env), WriteApproval: params.WriteApproval,
 	})
 	if err != nil {
 		return launchPlan{}, err
@@ -1113,7 +1137,7 @@ func (p *processes) read(ctx context.Context, req Request) (any, error) {
 	if params.Stream != StreamStdout && params.Stream != StreamStderr {
 		return nil, invalidParams("stream must be stdout or stderr")
 	}
-	proc, err := p.table(req.Session).get(params.ProcessID)
+	proc, err := p.table(req.Session).readProcess(params.ProcessID)
 	if err != nil {
 		return nil, err
 	}
@@ -1251,7 +1275,14 @@ func (p *processes) signal(req Request, terminateProcess bool) (any, error) {
 	if err := decode(req.Params, &params); err != nil {
 		return nil, err
 	}
-	proc, err := p.table(req.Session).get(params.ProcessID)
+	table := p.table(req.Session)
+	proc, err := table.get(params.ProcessID)
+	if err != nil && terminateProcess {
+		proc, err = table.cancelWriteStart(params.ProcessID)
+		if proc == nil && err == nil {
+			return ProcessState{ProcessID: params.ProcessID, State: ProcessKilled, Accepted: true}, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

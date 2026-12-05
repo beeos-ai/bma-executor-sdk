@@ -76,6 +76,28 @@
         "download": "FileTransferDownload"
       }
     },
+    "BashWriteApproval": {
+      "type": "object",
+      "description": "Requests a one-time write decision before launching this command. Approval is specific to the original process and scope.",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": ["file", "workspace"]
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "The file path for scope file. Omit for scope workspace, which is confined to the existing task workspace."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["scope", "reason"],
+      "additionalProperties": false
+    },
     "ProcessFileTransfer": {
       "type": "object",
       "description": "Replaces argv: the executor moves one file between the machine and the process BMA file endpoint and reports the outcome in ProcessState.file_transfer. Requires process.file_transfer.",

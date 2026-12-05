@@ -1,7 +1,7 @@
 openrpc: 1.2.6
 info:
   title: BMA Executor Protocol
-  version: 2.18.0
+  version: 2.19.0
   description: >-
     Machine-readable method catalog for bma.executor.v1 and bma.executor.v1.1, the outbound
     WebSocket + JSON-RPC 2.0 contract between a BMA harness and an executor. The prose lives in
@@ -631,7 +631,12 @@ methods:
       permanent, and it ends the turn; the executor sends session.error (bma_error_code
       event_rejected) and session.status_idle for the turn in place of the rejected event, renumbers
       from data.expected_sequence only so that this session.error is accepted, and never continues
-      the turn.
+      the turn. A sequence at or below acked_sequence is a duplicate only when the harness holds that
+      event_id; another event there (the executor numbered a new event with a sequence already used)
+      is rejected with -32013 conflict, data.reason sequence_reused and data.expected_sequence
+      acked_sequence + 1, and the executor numbers that event and every later unacked one from
+      data.expected_sequence, also when it lies past the event's sequence (without the reason, an
+      expected_sequence past the event means the events below it are stored).
     tags:
       - name: session
     x-bma-direction: executor-to-harness
@@ -961,7 +966,7 @@ methods:
     description: 'Harness to executor request (v1.1 §3.3). Idempotent by (session_id, process_id): a
       repeat returns the live state. wait_ms waits up to that long for the process to end before
       answering. A spawn failure is an error with data.reason "spawn_failed". io_mode, file_transfer,
-      package_install and git_credentials each require the matching process capability bit.'
+      package_install, git_credentials and write_approval each require the matching process capability bit.'
     tags:
       - name: process
     x-bma-direction: harness-to-executor
@@ -1062,6 +1067,12 @@ methods:
           process.git_credentials.
         schema:
           type: boolean
+      - name: write_approval
+        required: false
+        description: Requests a one-time write decision before starting this agent command. Requires
+          process.write_approval and is part of the process specification for idempotency.
+        schema:
+          $ref: schemas/process.json#/$defs/BashWriteApproval
     result:
       name: ProcessState
       schema:
