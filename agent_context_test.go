@@ -46,7 +46,7 @@ func compactRuntime(t *testing.T, handler compactTestAgent) *agentRuntime {
 	r := &agentRuntime{client: c, handler: handler, capability: AgentCapability{ContextMaintenance: true}, sessions: map[string]*agentSession{}}
 	drained := make(chan struct{})
 	close(drained)
-	r.sessions[compactParams().SessionID] = &agentSession{runtime: r, id: compactParams().SessionID, drained: drained, wake: make(chan struct{}, 1), results: map[string]TurnStartResult{}, pending: map[string]chan InteractionResponseParams{}, customTools: map[string]chan AgentCustomToolResultParams{}}
+	r.sessions[compactParams().SessionID] = &agentSession{runtime: r, id: compactParams().SessionID, drained: drained, wake: make(chan struct{}, 1), results: map[string]turnStartReceipt{}, pending: map[string]chan InteractionResponseParams{}, customTools: map[string]chan AgentCustomToolResultParams{}}
 	return r
 }
 func requireContextCode(t *testing.T, err error, code int) {

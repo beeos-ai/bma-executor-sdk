@@ -215,7 +215,7 @@ func TestACPAgentCapabilityDeclaresDSHHarness(t *testing.T) {
 		h.AgentName != "fake-dsh-acp" || h.Version != "9.9.9+dsh0.2.1-rc.5" || !reflect.DeepEqual(*capability.Harness, h) {
 		t.Fatalf("harness = %+v", h)
 	}
-	if !capability.TurnResume || !contains(capability.InteractionKinds, InteractionKindPermission) || !contains(capability.PermissionModes, "accept_edits") {
+	if capability.BrowserExistingProfile || !capability.TurnResume || !contains(capability.InteractionKinds, InteractionKindPermission) || !contains(capability.PermissionModes, "accept_edits") {
 		t.Fatalf("capability = %+v", capability)
 	}
 }
@@ -784,6 +784,11 @@ func fakeHandle(c *fakeConn, method string, raw json.RawMessage) (any, map[strin
 			Text string `json:"text"`
 		}
 		_ = json.Unmarshal(p.Prompt[0], &block)
+		if block.Text == "browser-catalog" {
+			catalog, _ := json.Marshal(p.Meta.Bma["hostTools"])
+			c.message(p.SessionID, "catalog", "message", string(catalog))
+			return map[string]any{"stopReason": "end_turn"}, nil
+		}
 		if block.Text == "effort" {
 			// One model request through the proxy; reports the prompt's reasoning effort.
 			c.mu.Lock()
@@ -923,6 +928,22 @@ func fakePrompt(c *fakeConn, sid, text string) (any, map[string]any) {
 		c.update(sid, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call_b", "status": status,
 			"content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": r.Text}}}})
 		c.message(sid, "m-"+text, "message", fmt.Sprintf("%s|%v|%s|%s", r.Text, r.IsError, r.Outcome, r.ErrorCode))
+		return endTurn, nil
+	case "required-browser":
+		for _, probe := range []struct {
+			id, tool string
+			input    map[string]any
+		}{
+			{"default", ToolNameComputerAction, map[string]any{"action": "browser", "browser": map[string]any{"method": "prepare"}}},
+			{"isolated", ToolNameComputerAction, map[string]any{"action": "browser", "browser": map[string]any{"method": "prepare", "mode": BrowserModeIsolatedNew}}},
+			{"capture", ToolNameComputerObserve, nil},
+			{"native", ToolNameComputerAction, map[string]any{"action": "key", "text": "Return"}},
+			{"shell", ToolNameBash, map[string]any{"command": "pwd"}},
+			{"requested", ToolNameComputerAction, map[string]any{"action": "browser", "browser": map[string]any{"method": "prepare", "mode": BrowserModeExistingProfile, "url": "https://example.test/"}}},
+		} {
+			r := c.toolFull(sid, probe.id, probe.tool, probe.input)
+			c.message(sid, probe.id, "message", fmt.Sprintf("%s|%s", r.Outcome, r.ErrorCode))
+		}
 		return endTurn, nil
 	case "existing-browser-preflight", "existing-browser-denied":
 		input := map[string]any{"action": ComputerActionBrowser, "browser": map[string]any{

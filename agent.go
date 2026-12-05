@@ -229,7 +229,7 @@ type agentSession struct {
 	// when done, while SuspendSession runs.
 	suspended  bool
 	suspending chan struct{}
-	results    map[string]TurnStartResult // by turn_id, for idempotent turn.start
+	results    map[string]turnStartReceipt // by turn_id, for idempotent turn.start
 	pending    map[string]chan InteractionResponseParams
 	answered   map[string]bool
 	// customTools: waiters by tool_use_id; customDone: ids no longer waited on.
@@ -566,7 +566,7 @@ func (r *agentRuntime) session(id string, create bool) (*agentSession, error) {
 	close(drained)
 	s := &agentSession{
 		runtime: r, id: id, nextSeq: 1, lastUsed: r.uses.Add(1), wake: make(chan struct{}, 1), drained: drained,
-		results: map[string]TurnStartResult{}, pending: map[string]chan InteractionResponseParams{}, answered: map[string]bool{},
+		results: map[string]turnStartReceipt{}, pending: map[string]chan InteractionResponseParams{}, answered: map[string]bool{},
 		customTools: map[string]chan AgentCustomToolResultParams{}, customDone: map[string]bool{}, failedTurns: map[string]bool{},
 	}
 	r.sessions[id] = s
@@ -578,7 +578,29 @@ func (r *agentRuntime) session(id string, create bool) (*agentSession, error) {
 	return s, nil
 }
 
+type turnStartReceipt struct {
+	result          TurnStartResult
+	requireExisting bool
+}
+
+func (r turnStartReceipt) replay(params TurnStartParams, requireExisting bool) (TurnStartResult, error) {
+	if requireExisting && !r.requireExisting {
+		return TurnStartResult{}, errTurnBrowserModeConflict
+	}
+	if r.requireExisting && handsAreRemote(params.Metadata) {
+		return TurnStartResult{}, existingBrowserTurnUnavailable()
+	}
+	if err := validateInputSkillReceipt(params, r.result); err != nil {
+		return TurnStartResult{}, err
+	}
+	return r.result, nil
+}
+
 func (r *agentRuntime) turnStart(ctx context.Context, params TurnStartParams) (TurnStartResult, error) {
+	requireExisting, err := turnExistingBrowser(params.Metadata, r.capability.BrowserExistingProfile)
+	if err != nil {
+		return TurnStartResult{}, err
+	}
 	if params.Config != nil {
 		if params.Config.InputSkillReceipt != nil {
 			return TurnStartResult{}, &RPCError{Code: CodeInvalidParams, Message: "input_skill_receipt is effective-only"}
@@ -601,10 +623,7 @@ func (r *agentRuntime) turnStart(ctx context.Context, params TurnStartParams) (T
 		running := existing.turn
 		existing.mu.Unlock()
 		if known {
-			if err := validateInputSkillReceipt(params, result); err != nil {
-				return TurnStartResult{}, err
-			}
-			return result, nil
+			return result.replay(params, requireExisting)
 		}
 		if running != nil && running.ended.Load() {
 			// The previous turn has ended (its session.status_idle may already be
@@ -661,10 +680,7 @@ func (r *agentRuntime) turnStart(ctx context.Context, params TurnStartParams) (T
 	if result, ok := s.results[params.TurnID]; ok {
 		s.mu.Unlock()
 		cancel()
-		if err := validateInputSkillReceipt(params, result); err != nil {
-			return TurnStartResult{}, err
-		}
-		return result, nil
+		return result.replay(params, requireExisting)
 	}
 	if s.turn != nil || s.maintenance != nil || s.closing || s.closed {
 		s.mu.Unlock()
@@ -695,7 +711,7 @@ func (r *agentRuntime) turnStart(ctx context.Context, params TurnStartParams) (T
 		return TurnStartResult{}, err
 	}
 	result.TurnID = params.TurnID
-	s.results[params.TurnID] = result
+	s.results[params.TurnID] = turnStartReceipt{result: result, requireExisting: requireExisting}
 	s.mu.Unlock()
 	go r.runTurn(turnCtx, turn)
 	return result, nil

@@ -543,7 +543,8 @@ func (a *BrainHost) Capability() AgentCapability {
 	c := AgentCapability{
 		Enabled: true, PermissionModes: acpPermissionModes, InteractionKinds: []string{InteractionKindPermission},
 		// Custom tools and ask_user_question are custom tool calls of the session (agent_acp_host_tools.go).
-		CustomTools: a.caps.CustomTools,
+		CustomTools:            a.caps.CustomTools,
+		BrowserExistingProfile: a.localBrowserProfileAvailable(),
 		// Host tools come with tools_mcp_* (the hands are elsewhere).
 		HostTools:   a.caps.HostTools && a.opts.PlatformTools,
 		InputSkills: a.caps.InputSkills,
@@ -614,6 +615,11 @@ func (a *BrainHost) OpenTurn(ctx context.Context, params TurnStartParams) (TurnS
 	// With tools_mcp_* the hands are elsewhere: config.Cwd is a path on that
 	// machine, not checked here, and the brain works in a scratch workspace.
 	remote := handsAreRemote(params.Metadata)
+	profileAvailable := a.localBrowserProfileAvailable()
+	requireExisting, err := turnExistingBrowser(params.Metadata, profileAvailable)
+	if err != nil {
+		return TurnStartResult{}, err
+	}
 	requestedCwd, handsCwd := config.Cwd, ""
 	if remote {
 		requestedCwd, handsCwd = "", config.Cwd
@@ -640,6 +646,23 @@ func (a *BrainHost) OpenTurn(ctx context.Context, params TurnStartParams) (TurnS
 	receipt, err := inputSkillReceipt(params.InputID, config.InputSkills)
 	if err != nil {
 		return TurnStartResult{}, err
+	}
+	ledger, err := a.ledger(params.SessionID)
+	if err == nil {
+		requireExisting, err = ledger.begin(params.TurnID, requireExisting)
+	}
+	if err == errTurnBrowserModeConflict {
+		return TurnStartResult{}, err
+	}
+	if err != nil {
+		return TurnStartResult{}, &RPCError{Code: CodeInternalError, Message: "turn state: " + err.Error()}
+	}
+	// A restarted turn may already have selected a profile in its ledger.
+	if requireExisting {
+		if remote || !profileAvailable {
+			return TurnStartResult{}, existingBrowserTurnUnavailable()
+		}
+		tools = existingBrowserTurnTools(tools)
 	}
 	// Opening a new conversation is not done here: turn.start is answered as
 	// soon as the turn is accepted (contract) and the open runs first thing in
@@ -699,13 +722,6 @@ func (a *BrainHost) OpenTurn(ctx context.Context, params TurnStartParams) (TurnS
 	a.mu.Lock()
 	s.cwd = cwd
 	a.mu.Unlock()
-	ledger, err := a.ledger(params.SessionID)
-	if err == nil {
-		_, err = ledger.begin(params.TurnID)
-	}
-	if err != nil {
-		return TurnStartResult{}, &RPCError{Code: CodeInternalError, Message: "turn state: " + err.Error()}
-	}
 	if resumed && !live {
 		// A conversation to resume is opened before turn.start is answered:
 		// resumed true only when the brain confirms its local state for that
@@ -1277,6 +1293,10 @@ func (t *acpTurn) customCall(name string) bool {
 func (a *BrainHost) offersLocalBrowserProfile() bool {
 	_, ok := a.adapter.(interface{ localBrowserProfile() })
 	return ok
+}
+
+func (a *BrainHost) localBrowserProfileAvailable() bool {
+	return a.caps.HostTools && a.offersLocalBrowserProfile() && browserExistingProfileAvailable(a.opts.Core.opts.ComputerUse)
 }
 
 func (t *acpTurn) checkBrowserRoute(ctx context.Context, call BrainCall) (context.Context, *RouteResult) {

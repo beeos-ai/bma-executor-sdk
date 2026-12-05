@@ -1,17 +1,17 @@
 {
   "source_repository": "beeos-ai/beeos-managed-agents",
-  "source_commit": "cd0abd818f7c554e0d1a76abe632ab5f120c40a2",
+  "source_commit": "a7e46bc08ce1fc9388cafdd5459d50509bf188ed",
   "protocols": [
     "bma.executor.v1",
     "bma.executor.v1.1"
   ],
-  "contract_version": "2.18.0",
+  "contract_version": "2.19.0",
   "contract": {
-    "contracts/bma/executor/examples/conformance.json": "8d21f5ac288e289d75abc7ce13b094050ba5a3faeaa91370466efc660c2ca60a",
-    "contracts/bma/executor/executor.asyncapi.yaml": "7931bd833e440d3431a381d2be2cd2ed622d0ac29859248cccac64e011032646",
-    "contracts/bma/executor/executor.openrpc.yaml": "55ff8e0b61b37a50fb5b5411dff7d0debd1f9bd2593b2d7ceb90c0c829377277",
-    "contracts/bma/executor/schemas/agent.json": "1b4bf311f64c2806edac9a587c698fbae5482e12f0bc2607abb970bdbc54e4c3",
-    "contracts/bma/executor/schemas/common.json": "7b46ba4f86e9d62fa29094fbfcf71f2b030a2f0189266324292ef9b41828e983",
+    "contracts/bma/executor/examples/conformance.json": "482700b9f95dcf44da3c5f78fae05d45c1a15bf73d3cdc30b35ed69d50feb4ee",
+    "contracts/bma/executor/executor.asyncapi.yaml": "945d673287084d68bb942b06e6d9bfb67ebde57e8dfd9d6a8d6d2109b0f1148d",
+    "contracts/bma/executor/executor.openrpc.yaml": "7e1c4ceeb99c6d2c9ea9505c412b7a734fc215d85b31266689c0d6dc709ed5ac",
+    "contracts/bma/executor/schemas/agent.json": "239d76dfe0e5f7d834dd7c25de84546f93e7d8ab56b29ea41617b007a8ea1765",
+    "contracts/bma/executor/schemas/common.json": "3eaee269d84a3ed1720c3a8d421e50f40d14f03c898d1a25e547922f97a7f8cc",
     "contracts/bma/executor/schemas/desktop.json": "82d62739b07c6a42df779a90d3f17c97a464bc57f3b9428a98498a2b6cf2cb03",
     "contracts/bma/executor/schemas/executor.json": "6c5ad2620698880654f1920fd8786886fbdebda9b410d8e72019ef4c0799c40e",
     "contracts/bma/executor/schemas/mcp.json": "e4e574914d89acc1eb9e4ed113ccca9a078e60eca89f366d20e5055f92629f5a",
@@ -23,9 +23,9 @@
     "contracts/bma/executor/schemas/workspace.json": "2cfdaf9e0aaed2289b48edc18cef3aab2269db98ad2cc361251ddac9c7422a35"
   },
   "generated": {
-    "computer_tools_gen.go": "c7dafa788c73c1d66393bf9b17bac6b02464b952a8eea4b6328f4a9c9d5f7cdf",
-    "generated.go": "3858c6e2df5b5ee2cac2fab77a6c06e39c2d66596951542a934a917dc4f63352",
-    "python/src/bma_executor_sdk/generated.py": "373fb775a046d16bd140e2e6c35202687838b603cd52945b211ff86314ebdde4",
-    "typescript/src/generated/executor.ts": "928948e52a162103d495989d9d59c978e72e611a885750468099b957cc68eef4"
+    "computer_tools_gen.go": "68b6b018126c8f7820a1812d5f4424bbe14b8679bff397e02ae04f8319a18115",
+    "generated.go": "8aa3b54418161886e0dbe3d7a003025cb247bba5b5fe58cdc4cec79ba03e9c7e",
+    "python/src/bma_executor_sdk/generated.py": "18dd30ed8e537d0acf7f11fae696714190d789ef3c736012b24cfd105d674620",
+    "typescript/src/generated/executor.ts": "c4580df2ac76b24a39f07b697fe970e7b1a09cf0a8f2ff4286c3ec23fc8bf2b4"
   }
 }

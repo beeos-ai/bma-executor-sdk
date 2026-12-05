@@ -21,6 +21,29 @@ const (
 	BrowserModeExistingProfile = "existing_profile"
 )
 
+// Only the platform's turn.start can require a browser mode. An omitted mode
+// leaves the normal tool-driven choice in place.
+func turnExistingBrowser(metadata map[string]string, available bool) (bool, error) {
+	mode, ok := metadata["browser_mode"]
+	if !ok {
+		return false, nil
+	}
+	if mode != BrowserModeExistingProfile {
+		return false, &RPCError{Code: CodeInvalidParams, Message: "unsupported turn.start metadata.browser_mode"}
+	}
+	if !available || handsAreRemote(metadata) {
+		return false, existingBrowserTurnUnavailable()
+	}
+	return true, nil
+}
+
+var errTurnBrowserModeConflict = &RPCError{Code: CodeConflict, Message: "this turn already started without a required browser mode"}
+
+func existingBrowserTurnUnavailable() *RPCError {
+	return &RPCError{Code: CodeCapabilityUnavailable, Message: existingBrowserUnavailableMessage,
+		Data: &JSONRPCErrorData{Capability: "browser_existing_profile", Reason: existingBrowserUnavailableCode}}
+}
+
 type localExistingBrowserKey struct{}
 
 // BrowserExistingProfileSelected reports that the local tool route selected
@@ -375,6 +398,33 @@ func localComputerAction(backend ComputerUseBackend, allowExistingProfile bool) 
 		func(a string) bool { return a == ComputerActionBrowser })}
 	tool.Description = "Use the native desktop tools. " + tool.Description[len(browserActionDescription):]
 	return tool
+}
+
+// DSH receives host tool descriptions with each prompt, including prompts on
+// an already-open conversation. Match the catalog to this turn's durable scope.
+func existingBrowserTurnTools(tools []BrainTool) []BrainTool {
+	tools = slices.DeleteFunc(tools, func(tool BrainTool) bool { return tool.Name == ToolNameComputerObserve })
+	for i := range tools {
+		if tools[i].Name != ToolNameComputerAction {
+			continue
+		}
+		browser := browserInputSchema()
+		fields := browser["properties"].(map[string]any)
+		delete(fields, "pid")
+		delete(fields, "window_id")
+		fields["target_id"].(map[string]any)["description"] = "Opaque target returned by prepare."
+		fields["tab_id"].(map[string]any)["description"] = "Opaque task tab returned by prepare."
+		method := fields["method"].(map[string]any)
+		method["enum"] = slices.DeleteFunc(method["enum"].([]string), func(m string) bool { return m == "bind" })
+		fields["mode"] = map[string]any{"type": "string", "enum": []string{BrowserModeExistingProfile}, "description": "Required for prepare only."}
+		fields["url"] = map[string]any{"type": "string", "description": "HTTP(S) URL of the requested site for prepare, or the destination for navigate."}
+		tools[i].Description = "Use the user's signed-in Chrome for this turn. First call browser prepare with mode existing_profile and the requested site's URL. " +
+			"Use only the approved target_id and tab_id, with current refs from observe. Report when the tab is unavailable. Never repeat a mutation because capture failed."
+		tools[i].Parameters = acpObject([]string{"action", "browser"}, map[string]any{
+			"action": map[string]any{"type": "string", "enum": []string{ComputerActionBrowser}}, "browser": browser,
+		})
+	}
+	return tools
 }
 
 const browserActionDescription = "For browser tasks, prefer action browser with the typed browser object: prepare launches an isolated temporary Chrome, " +
