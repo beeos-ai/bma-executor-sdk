@@ -624,12 +624,14 @@ func hasNonASCII(s string) bool {
 // "typed: mismatch — ..." or "typed: unverified — ...". Neither the result
 // nor a log repeats the text.
 func (d *CuaDriver) typeText(ctx context.Context, req ComputerActionRequest) ([]ContentBlock, error) {
-	tool, args := cuaAction(req)
+	tool, args, err := cuaAction(req)
+	if err != nil {
+		return nil, err
+	}
 	if req.WindowID != 0 {
 		args["session"] = d.windowSession(req.SessionID)
 	}
 	var result map[string]any
-	var err error
 	var note string
 	typed, fronted := false, false
 	if req.WindowID != 0 && hasNonASCII(req.Text) && d.webContent(ctx, req) {
