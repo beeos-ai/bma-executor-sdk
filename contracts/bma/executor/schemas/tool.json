@@ -814,7 +814,7 @@
         "locale": {
           "type": "string",
           "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$",
-          "description": "Language and country to favor (zh-CN, en-US)."
+          "description": "Language and country to favor (en-US, de-DE)."
         }
       },
       "required": [

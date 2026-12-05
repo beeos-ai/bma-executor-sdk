@@ -255,7 +255,7 @@ func TestACPAgentToolOfUnknownOutcomeIsNotRunAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ledger.begin("turn_u"); err != nil {
+	if _, err := ledger.begin("turn_u", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := ledger.update("turn_u", "call_r1", func(c *acpCallState) { c.Phase = acpPhaseStarted }); err != nil {
@@ -278,6 +278,27 @@ func TestACPAgentToolOfUnknownOutcomeIsNotRunAgain(t *testing.T) {
 	}
 }
 
+func TestACPRequiredBrowserWaitsForDurableSelection(t *testing.T) {
+	blocked := filepath.Join(t.TempDir(), "state")
+	noErr(t, os.WriteFile(blocked, nil, 0o600)) // a file where the ledger needs a directory
+	l := &acpLedger{path: filepath.Join(blocked, "turn.json"), state: acpLedgerState{SessionID: "session"}}
+	for _, requireExisting := range []bool{true, false} {
+		if _, err := l.begin("turn", requireExisting); err == nil {
+			t.Fatalf("accepted an unpersisted browser route, required=%v", requireExisting)
+		}
+	}
+	noErr(t, os.Remove(blocked))
+	selected, err := l.begin("turn", false)
+	if err != nil || !selected {
+		t.Fatalf("retry lost the required route: selected=%v err=%v", selected, err)
+	}
+	reread, err := new(localState).ledger(l.path, "session")
+	noErr(t, err)
+	if selected, current, err := reread.browserMode("turn", false); err != nil || !current || !selected {
+		t.Fatalf("route on disk: selected=%v current=%v err=%v", selected, current, err)
+	}
+}
+
 // A turn that finished in an earlier process (its input done and acknowledged)
 // is not prompted again when the platform starts it once more; a new turn
 // replaces the ledger.
@@ -289,8 +310,8 @@ func TestACPAgentLedgerFollowsTheTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept, err := ledger.begin("turn_1"); err != nil || kept {
-		t.Fatalf("first begin kept=%v err=%v", kept, err)
+	if personal, err := ledger.begin("turn_1", false); err != nil || personal {
+		t.Fatalf("first begin personal=%v err=%v", personal, err)
 	}
 	if err := ledger.markInputDone("in_turn_1"); err != nil {
 		t.Fatal(err)

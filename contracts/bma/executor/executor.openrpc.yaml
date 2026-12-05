@@ -1833,6 +1833,11 @@ methods:
           session's EgressHandoff (schemas/executor.json) for an executor that runs the turn and its tools
           itself; it replaces the session's handoff as session.assign metadata egress does, and a turn.start
           without it removes the handoff.
+          browser_mode (contract 2.19.0, only to an executor that declared agent.browser_existing_profile):
+          existing_profile requires the locally approved task tab in the signed-in Chrome profile for this
+          turn and its retries. The executor must enforce the mode before running any tool. It must refuse
+          incompatible browser modes and desktop fallbacks. Absent leaves the tool's normal mode selection
+          available. This field is for a hosted DSH turn on the same machine as its tools.
         schema:
           type: object
           additionalProperties:

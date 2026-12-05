@@ -193,6 +193,168 @@ func TestACPAgentCannotSwitchToolsAfterExistingBrowserIsRefused(t *testing.T) {
 	}
 }
 
+func TestACPAgentRequiresSignedInChromeFromTheFirstCall(t *testing.T) {
+	ctx := testContext(t)
+	computer := &existingProfileComputer{}
+	core := newTestCore(t, CoreOptions{ComputerUse: computer})
+	f := startACPFixture(t, ctx, ACPAgentOptions{Core: core})
+	capability, err := f.executor.AgentCapability()
+	noErr(t, err)
+	if capability == nil || !capability.BrowserExistingProfile {
+		t.Fatal("the local DSH host should declare existing Chrome")
+	}
+	f.start(t, ctx, "sesn_required", "turn_1", "required-browser", func(p *TurnStartParams) {
+		p.Metadata = map[string]string{"browser_mode": BrowserModeExistingProfile, "tool_policy": `{"computer_action":"allow","computer_observe":"allow","bash":"allow"}`}
+	})
+	results := reported(t, f, "turn_1")
+	denied := "not_forwarded|" + existingBrowserScopeCode
+	want := []string{denied, denied, denied, denied, denied, "executed|"}
+	if !slices.Equal(results, want) {
+		t.Fatalf("tool results = %v, want %v", results, want)
+	}
+	if len(computer.actions) != 1 || computer.actions[0].Browser == nil || computer.actions[0].Browser.Mode != BrowserModeExistingProfile {
+		t.Fatalf("backend received unexpected actions: %+v", computer.actions)
+	}
+	if len(f.platform.interactions) != 0 {
+		t.Fatal("an unavailable fallback should not prompt for permission")
+	}
+	// A transport duplicate is answered from the acceptance receipt. It can omit
+	// the original requirement on this machine, but cannot change the hands.
+	duplicate := TurnStartParams{SessionID: "sesn_required", TurnID: "turn_1", InputID: "in_turn_1", Input: []AgentInputBlock{{Type: AgentInputBlockTypeText, Text: "required-browser"}}}
+	accepted, err := f.executor.StartTurn(ctx, duplicate)
+	if err != nil || !accepted.Accepted {
+		t.Fatalf("same-machine redelivery: %+v, %v", accepted, err)
+	}
+	duplicate.Metadata = map[string]string{metaToolsURL: "https://example.test/"}
+	_, err = f.executor.StartTurn(ctx, duplicate)
+	var rpc *RPCError
+	if !errors.As(err, &rpc) || rpc.Code != CodeCapabilityUnavailable {
+		t.Fatalf("cached receipt with remote hands: %v", err)
+	}
+	// Force an on-disk read and redeliver this turn without the browser marker.
+	core.local.forgetLedgers("sesn_required")
+	retry := TurnStartParams{SessionID: "sesn_required", TurnID: "turn_1", Metadata: map[string]string{metaToolsURL: "https://example.test/"}}
+	_, err = f.agent.OpenTurn(ctx, retry)
+	if !errors.As(err, &rpc) || rpc.Code != CodeCapabilityUnavailable {
+		t.Fatalf("retry with remote hands: %v", err)
+	}
+	ledger, err := f.agent.ledger("sesn_required")
+	noErr(t, err)
+	pinned, err := ledger.begin("turn_1", false)
+	if err != nil || !pinned {
+		t.Fatalf("restarted turn lost the selected browser: %v, %v", pinned, err)
+	}
+	pinned, err = ledger.begin("turn_2", false)
+	if err != nil || pinned {
+		t.Fatalf("next ordinary turn inherited previous browser selection: %v, %v", pinned, err)
+	}
+}
+
+func TestACPDSHBrowserCatalogFollowsEachTurn(t *testing.T) {
+	ctx := testContext(t)
+	core := newTestCore(t, CoreOptions{ComputerUse: &existingProfileComputer{}})
+	f := startACPFixture(t, ctx, ACPAgentOptions{Core: core})
+	for _, tc := range []struct {
+		turn     string
+		metadata map[string]string
+		required bool
+	}{
+		{"ordinary_before", nil, false},
+		{"required", map[string]string{"browser_mode": BrowserModeExistingProfile}, true},
+		{"ordinary_after", nil, false},
+	} {
+		f.start(t, ctx, "catalog", tc.turn, "browser-catalog", func(p *TurnStartParams) { p.Metadata = tc.metadata })
+		catalog := reported(t, f, tc.turn)
+		var tools []BrainTool
+		if len(catalog) != 1 {
+			t.Fatalf("%s: missing DSH host tool catalog", tc.turn)
+		}
+		noErr(t, json.Unmarshal([]byte(catalog[0]), &tools))
+		var action BrainTool
+		observe := false
+		for _, tool := range tools {
+			switch tool.Name {
+			case ToolNameComputerAction:
+				action = tool
+			case ToolNameComputerObserve:
+				observe = true
+			}
+		}
+		offerDesktop := !tc.required
+		if offerDesktop {
+			duplicate := TurnStartParams{SessionID: "catalog", TurnID: tc.turn, InputID: "in_" + tc.turn, Input: []AgentInputBlock{{Type: AgentInputBlockTypeText, Text: "browser-catalog"}},
+				Metadata: map[string]string{"browser_mode": BrowserModeExistingProfile}}
+			_, err := f.executor.StartTurn(ctx, duplicate)
+			var rpc *RPCError
+			if !errors.As(err, &rpc) || rpc.Code != CodeConflict {
+				t.Fatalf("normal turn reused as a required browser turn: %v", err)
+			}
+		}
+		if action.Name == "" || observe != offerDesktop {
+			t.Fatalf("%s: unexpected host tools %v", tc.turn, tools)
+		}
+		props := action.Parameters["properties"].(map[string]any)
+		actions := props["action"].(map[string]any)["enum"].([]any)
+		fields := props["browser"].(map[string]any)["properties"].(map[string]any)
+		methods := fields["method"].(map[string]any)["enum"].([]any)
+		modes := fields["mode"].(map[string]any)["enum"].([]any)
+		if !slices.Contains(actions, any(ComputerActionBrowser)) || !slices.Contains(modes, any(BrowserModeExistingProfile)) ||
+			slices.Contains(actions, any(ComputerActionKey)) != offerDesktop || slices.Contains(methods, any("bind")) != offerDesktop ||
+			slices.Contains(modes, any(BrowserModeIsolatedNew)) != offerDesktop || (fields["pid"] != nil) != offerDesktop {
+			t.Fatalf("%s: unexpected advertised actions=%v methods=%v modes=%v", tc.turn, actions, methods, modes)
+		}
+	}
+}
+
+func TestBrowserProfileCapabilityMatchesLocalBrainAndBackend(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		adapter              BrainAdapter
+		computer             ComputerUseBackend
+		hostTools, available bool
+	}{
+		{"DSH with signed-in Chrome", &dshAdapter{}, &existingProfileComputer{}, true, true},
+		{"DSH without host tools", &dshAdapter{}, &existingProfileComputer{}, false, false},
+		{"DSH with isolated Chrome only", &dshAdapter{}, &browserComputer{}, true, false},
+		{"DSH without computer tools", &dshAdapter{}, nil, true, false},
+		{"Codex", &codexAdapter{}, &existingProfileComputer{}, true, false},
+		{"Claude", &claudeCLIAdapter{}, &existingProfileComputer{}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := &BrainHost{adapter: tc.adapter, caps: BrainCapabilities{HostTools: tc.hostTools},
+				opts: ACPAgentOptions{Core: newTestCore(t, CoreOptions{ComputerUse: tc.computer})}}
+			if available := host.Capability().BrowserExistingProfile; available != tc.available {
+				t.Fatalf("browser_existing_profile = %v, want %v", available, tc.available)
+			}
+		})
+	}
+}
+
+func TestTurnBrowserModeAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		metadata            map[string]string
+		available, selected bool
+		code                int
+	}{
+		{"ordinary", nil, false, false, 0},
+		{"empty", map[string]string{"browser_mode": ""}, true, false, CodeInvalidParams},
+		{"unknown", map[string]string{"browser_mode": "unknown"}, true, false, CodeInvalidParams},
+		{"isolated is not a turn requirement", map[string]string{"browser_mode": BrowserModeIsolatedNew}, true, false, CodeInvalidParams},
+		{"missing capability", map[string]string{"browser_mode": BrowserModeExistingProfile}, false, false, CodeCapabilityUnavailable},
+		{"remote hands", map[string]string{"browser_mode": BrowserModeExistingProfile, metaToolsURL: "https://example.test/"}, true, false, CodeCapabilityUnavailable},
+		{"same machine", map[string]string{"browser_mode": BrowserModeExistingProfile}, true, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			selected, err := turnExistingBrowser(tc.metadata, tc.available)
+			var rpc *RPCError
+			if selected != tc.selected || (tc.code == 0 && err != nil) || (tc.code != 0 && (!errors.As(err, &rpc) || rpc.Code != tc.code)) {
+				t.Fatalf("selected=%v, error=%v", selected, err)
+			}
+		})
+	}
+}
+
 type browserRouteComputer struct{ existingProfileComputer }
 
 func (c *browserRouteComputer) NeedsActionApproval(ctx context.Context, req ComputerActionRequest) bool {
@@ -333,13 +495,13 @@ func TestACPAgentToolGate(t *testing.T) {
 			sid := "sesn_gt" + string(rune('a'+i))
 			ledger, err := f.agent.ledger(sid)
 			noErr(t, err)
-			_, err = ledger.begin(turn)
+			_, err = ledger.begin(turn, false)
 			noErr(t, err)
 			if tc.setup != nil {
 				tc.setup(ledger, sid)
 			}
 			if tc.ledger != "" {
-				_, err = ledger.begin(tc.ledger)
+				_, err = ledger.begin(tc.ledger, false)
 				noErr(t, err)
 			}
 			turnCtx, cancel := context.WithCancel(ctx)

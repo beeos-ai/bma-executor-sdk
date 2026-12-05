@@ -158,16 +158,30 @@ func (s *localState) dropLedgers(sessionID string) {
 	}
 }
 
-// begin keeps the ledger when it belongs to turnID (a turn the platform
-// starts again) and replaces it otherwise. It reports whether it kept it.
-func (l *acpLedger) begin(turnID string) (bool, error) {
+// begin starts or resumes a turn and reports its effective browser selection.
+// A redelivered turn keeps its selection even if the new metadata omits it.
+func (l *acpLedger) begin(turnID string, requireExisting bool) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.state.TurnID == turnID {
-		return true, nil
+	previous := l.state
+	if l.state.TurnID != turnID {
+		l.state = acpLedgerState{SessionID: previous.SessionID, TurnID: turnID}
+	} else if !l.state.BrowserExistingProfile {
+		if requireExisting {
+			return false, errTurnBrowserModeConflict
+		}
+		return false, nil
 	}
-	l.state = acpLedgerState{SessionID: l.state.SessionID, TurnID: turnID}
-	return false, l.saveLocked()
+	l.state.BrowserExistingProfile = l.state.BrowserExistingProfile || requireExisting
+	if err := l.saveLocked(); err != nil {
+		// Keep a requested fence in memory as well: a retry must save it
+		// successfully before it can open, even if its metadata is missing.
+		if !l.state.BrowserExistingProfile {
+			l.state = previous
+		}
+		return false, err
+	}
+	return l.state.BrowserExistingProfile, nil
 }
 
 func (l *acpLedger) saveLocked() error {

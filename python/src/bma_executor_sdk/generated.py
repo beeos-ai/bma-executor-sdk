@@ -35,6 +35,7 @@ class AgentCapability(TypedDict):
     harness: NotRequired[AgentHarnessCapability]
     harnesses: NotRequired[list[AgentHarnessCapability]]
     input_skills: NotRequired[bool]
+    browser_existing_profile: NotRequired[bool]
     working_log: NotRequired[bool]
     context_maintenance: NotRequired[bool]
 
