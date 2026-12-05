@@ -285,6 +285,7 @@
               "enabled": true,
               "max_sessions": 8,
               "custom_tools": true,
+              "browser_existing_profile": true,
               "harness": {
                 "id": "dsh",
                 "version": "0.2.1-rc.5",
@@ -1909,6 +1910,24 @@
         "accepted": true,
         "event_id": "evt_0004",
         "acked_sequence": 4
+      }
+    },
+    {
+      "name": "turn.start existing Chrome profile request",
+      "method": "turn.start",
+      "kind": "request",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": "req_existing_profile",
+        "method": "turn.start",
+        "params": {
+          "session_id": "sesn_existing_profile",
+          "turn_id": "turn_existing_profile",
+          "input_id": "in_existing_profile",
+          "input": [{ "type": "text", "text": "Use my signed-in Chrome to open the example page" }],
+          "config": { "model": "model-selected", "harness": "dsh" },
+          "metadata": { "browser_mode": "existing_profile" }
+        }
       }
     },
     {

@@ -1,7 +1,7 @@
 openrpc: 1.2.6
 info:
   title: BMA Executor Protocol
-  version: 2.18.0
+  version: 2.19.0
   description: >-
     Machine-readable method catalog for bma.executor.v1 and bma.executor.v1.1, the outbound
     WebSocket + JSON-RPC 2.0 contract between a BMA harness and an executor. The prose lives in
@@ -631,7 +631,12 @@ methods:
       permanent, and it ends the turn; the executor sends session.error (bma_error_code
       event_rejected) and session.status_idle for the turn in place of the rejected event, renumbers
       from data.expected_sequence only so that this session.error is accepted, and never continues
-      the turn.
+      the turn. A sequence at or below acked_sequence is a duplicate only when the harness holds that
+      event_id; another event there (the executor numbered a new event with a sequence already used)
+      is rejected with -32013 conflict, data.reason sequence_reused and data.expected_sequence
+      acked_sequence + 1, and the executor numbers that event and every later unacked one from
+      data.expected_sequence, also when it lies past the event's sequence (without the reason, an
+      expected_sequence past the event means the events below it are stored).
     tags:
       - name: session
     x-bma-direction: executor-to-harness
@@ -1822,6 +1827,11 @@ methods:
           session's EgressHandoff (schemas/executor.json) for an executor that runs the turn and its tools
           itself; it replaces the session's handoff as session.assign metadata egress does, and a turn.start
           without it removes the handoff.
+          browser_mode (contract 2.19.0, only to an executor that declared agent.browser_existing_profile):
+          existing_profile requires the locally approved task tab in the signed-in Chrome profile for this
+          turn and its retries. The executor must enforce the mode before running any tool. It must refuse
+          incompatible browser modes and desktop fallbacks. Absent leaves the tool's normal mode selection
+          available. This field is for a hosted DSH turn on the same machine as its tools.
         schema:
           type: object
           additionalProperties:

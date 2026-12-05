@@ -142,7 +142,7 @@ func NewLocalToolRoute(opts LocalToolRouteOptions) (*LocalToolRoute, error) {
 	}
 	ledger, err := opts.Core.local.ledger(ledgerPath(opts.StateDir, opts.SessionID), opts.SessionID)
 	if err == nil {
-		_, err = ledger.begin(opts.TurnID)
+		_, err = ledger.begin(opts.TurnID, false)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("bmaexecutor: turn state: %w", err)
@@ -412,7 +412,7 @@ func existingBrowserUnavailable() *RouteResult {
 }
 
 func existingBrowserScopeRefusal() *RouteResult {
-	return refused(existingBrowserScopeCode, "Use only the selected Chrome tab in this turn. If it is unavailable, tell the user.")
+	return refused(existingBrowserScopeCode, "Use browser prepare with mode existing_profile and the requested site, then use only the approved Chrome tab. If it is unavailable, tell the user.")
 }
 
 func staleToolTurn() *RouteResult { return refused("stale_turn", errACPStaleTurn.Error()) }

@@ -96,7 +96,7 @@ func TestSkillReceiptRefusalUnblocksConcurrentSessionClose(t *testing.T) {
 	runtime := &agentRuntime{client: client, handler: heldSkillReceiptAgent{started: started, release: release}, capability: AgentCapability{InputSkills: true}, sessions: map[string]*agentSession{}}
 	drained := make(chan struct{})
 	close(drained)
-	session := &agentSession{runtime: runtime, id: "s", drained: drained, wake: make(chan struct{}, 1), results: map[string]TurnStartResult{}}
+	session := &agentSession{runtime: runtime, id: "s", drained: drained, wake: make(chan struct{}, 1), results: map[string]turnStartReceipt{}}
 	runtime.sessions["s"] = session
 	opened := make(chan error, 1)
 	go func() {
