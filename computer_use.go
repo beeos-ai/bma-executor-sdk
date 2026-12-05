@@ -158,9 +158,9 @@ type ComputerUsePreflighter interface {
 	PreflightAction(ctx context.Context, req ComputerActionRequest) error
 }
 
-// ErrComputerActionRejected means the driver explicitly refused the action
-// before input. Transport errors and incomplete/undecodable results never use
-// this classification, even if their text mentions a known rejection.
+// ErrComputerActionRejected means input validation or an explicit driver
+// refusal prevented dispatch. Transport errors and incomplete/undecodable
+// results never use this classification, even if they mention a known refusal.
 var ErrComputerActionRejected = errors.New("computer_action_rejected")
 
 // cuaFailure is the error of a driver call that exited with status 1 and a
@@ -1212,7 +1212,10 @@ func (d *CuaDriver) Action(ctx context.Context, req ComputerActionRequest) ([]Co
 	case ComputerActionHoldKey:
 		return nil, errors.New("hold_key is not available on this desktop (Cua Driver has no key hold); use key instead")
 	}
-	tool, args := cuaAction(req)
+	tool, args, err := cuaAction(req)
+	if err != nil {
+		return nil, err
+	}
 	if req.WindowID != 0 {
 		args["session"] = d.windowSession(req.SessionID)
 	}
@@ -1243,7 +1246,7 @@ func looksLikeBundleID(app string) bool {
 
 // cuaAction maps a computer_action to the driver tool and arguments. Without a
 // window the action uses the desktop scope (screen pixels, focused app).
-func cuaAction(req ComputerActionRequest) (string, map[string]any) {
+func cuaAction(req ComputerActionRequest) (string, map[string]any, error) {
 	args := map[string]any{}
 	if req.WindowID != 0 {
 		args["pid"], args["window_id"] = req.PID, req.WindowID
@@ -1259,32 +1262,35 @@ func cuaAction(req ComputerActionRequest) (string, map[string]any) {
 		if req.ClickCount > 1 {
 			args["count"] = req.ClickCount
 		}
-		return "click", args
+		return "click", args, nil
 	case ComputerActionType:
 		args["text"] = req.Text
-		return "type_text", args
+		return "type_text", args, nil
 	case ComputerActionMouseMove:
 		args["x"], args["y"] = req.Coordinate[0], req.Coordinate[1]
-		return "move_cursor", args
+		return "move_cursor", args, nil
 	case ComputerActionKey:
-		keys := strings.Split(strings.ToLower(strings.ReplaceAll(strings.TrimSpace(req.Text), " ", "")), "+")
+		keys, err := cuaKeyChord(req.Text, runtime.GOOS)
+		if err != nil {
+			return "", nil, err
+		}
 		if len(keys) == 1 {
 			args["key"] = keys[0]
-			return "press_key", args
+			return "press_key", args, nil
 		}
 		args["keys"] = keys
-		return "hotkey", args
+		return "hotkey", args, nil
 	case ComputerActionScroll:
 		args["x"], args["y"] = req.Coordinate[0], req.Coordinate[1]
 		args["direction"] = req.ScrollDir
 		if req.ScrollAmount > 0 {
 			args["amount"] = req.ScrollAmount
 		}
-		return "scroll", args
+		return "scroll", args, nil
 	default: // drag
 		args["from_x"], args["from_y"] = req.Start[0], req.Start[1]
 		args["to_x"], args["to_y"] = req.Coordinate[0], req.Coordinate[1]
-		return "drag", args
+		return "drag", args, nil
 	}
 }
 
