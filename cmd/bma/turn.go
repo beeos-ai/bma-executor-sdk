@@ -43,7 +43,7 @@ type turnResult struct {
 	// Pending are the events a requires_action turn waits on.
 	Pending []map[string]any `json:"pending,omitempty"`
 	Error   string           `json:"error,omitempty"`
-	// Outputs are the files the session's agent wrote; bma_delivered marks
+	// Outputs are the files the session's agent wrote; delivered marks
 	// the ones the final reply names (the deliverables).
 	Outputs []any `json:"outputs"`
 }
@@ -187,7 +187,7 @@ func (r *turnResult) withOutputs(ctx context.Context, s *session) error {
 	r.Outputs = []any{}
 	for _, f := range data {
 		if m, ok := f.(map[string]any); ok {
-			if _, out := m["bma_delivered"]; out {
+			if _, out := m["delivered"]; out {
 				r.Outputs = append(r.Outputs, m)
 			}
 		}
@@ -284,7 +284,7 @@ func printTurn(r turnResult) error {
 		var lines []string
 		for _, o := range r.Outputs {
 			m, _ := o.(map[string]any)
-			if m["bma_delivered"] != true {
+			if m["delivered"] != true {
 				continue
 			}
 			id, _ := m["id"].(string)
