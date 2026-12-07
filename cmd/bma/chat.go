@@ -154,7 +154,7 @@ func prefixed(p, s string) string {
 
 func printDeliverables(r turnResult) {
 	for _, o := range r.Outputs {
-		if m, _ := o.(map[string]any); m["bma_delivered"] == true {
+		if m, _ := o.(map[string]any); m["delivered"] == true {
 			fmt.Fprintf(os.Stderr, "  deliverable %s  %s\n", m["id"], m["filename"])
 		}
 	}
@@ -268,7 +268,7 @@ func interruptCmd() *cobra.Command {
 		Use:   "interrupt <session_id>",
 		Short: "Stop the session's current turn (user.interrupt); safe to repeat",
 		Long: "Send a user.interrupt: the open turn is cancelled and the session goes idle. Without an open turn " +
-			"it is recorded with bma_interrupt_outcome no_active_turn, so repeating it is harmless. Prints the " +
+			"it is recorded with interrupt_outcome no_active_turn, so repeating it is harmless. Prints the " +
 			"event as stored.\n\nPOST " + eventsPath,
 		Args: args(1),
 		RunE: func(cmd *cobra.Command, a []string) error {

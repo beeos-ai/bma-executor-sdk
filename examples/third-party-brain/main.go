@@ -120,7 +120,7 @@ func (brain) RunTurn(ctx context.Context, turn *bmaexecutor.AgentTurn) error {
 	tools := turn.Tools()
 	if tools == nil {
 		return say(turn, "My hands are this machine and this example brain has no local tools; "+
-			"put the hands on another machine (an environment with bma_placement.hands).")
+			"put the hands on another machine (an environment with placement.hands).")
 	}
 
 	// 1. The tool call, as an event the user sees.

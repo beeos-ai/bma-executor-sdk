@@ -45,7 +45,7 @@
     "metadata": {"type": "object", "maxProperties": 16, "additionalProperties": {"type": "string", "maxLength": 512}},
     "execution_identity": {"type": ["object", "null"]},
     "multiagent": {"type": "null"},
-    "bma_harness": {"type": "object", "description": "BMA extension: the harness that runs the agent on an executor."},
-    "bma_requirements": {"type": "object", "description": "BMA extension: what a machine must offer to run the agent."}
+    "harness": {"type": "object", "description": "BMA extension: the harness that runs the agent on an executor."},
+    "requirements": {"type": "object", "description": "BMA extension: what a machine must offer to run the agent."}
   }
 }
