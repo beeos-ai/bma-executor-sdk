@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.41.0
+
+- bma: the BMA API names its fields without the `bma_` prefix (for example `delivered`, `sequence`, `harness`, `requirements`, `placement`, `interrupt_outcome`), and the CLI reads and writes those names. Please upgrade the CLI: on an older CLI, `bma sessions send --wait`, `bma sessions launch --wait` and `bma sessions chat` no longer list a turn's deliverables once the platform stops sending the old names. API command flags follow the new names (`--harness`, `--requirements`, … instead of `--bma-harness`, `--bma-requirements`, …), and `agent.schema.json` accepts `harness` and `requirements`. The CLI's contract snapshot is beeos-managed-agents b9de49c7e.
+- The executor protocol is unchanged; executors and `bmad` need no update.
+
 ## 1.40.0
 
 - Go: a mounted session's anchor is aged on the wall clock. Before, its age used the monotonic clock, which stands still while a machine is paused, so after a pause longer than the platform's 30-minute anchor lifetime the executor still thought its anchor fresh.
