@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.42.0
+
+- bma: `bma up` and `bma login` use the unprefixed names of the device authorization grant: the request sends `machine`, and the answer is read from `machine_id`, `workspace_id`, `organization_id`, `display_name`, `labels` and `executor_url`. Please upgrade the CLI: an older CLI cannot connect a computer or sign in once the platform stops sending the `bma_` names.
+
 ## 1.41.0
 
 - bma: the BMA API names its fields without the `bma_` prefix (for example `delivered`, `sequence`, `harness`, `requirements`, `placement`, `interrupt_outcome`), and the CLI reads and writes those names. Please upgrade the CLI: on an older CLI, `bma sessions send --wait`, `bma sessions launch --wait` and `bma sessions chat` no longer list a turn's deliverables once the platform stops sending the old names. API command flags follow the new names (`--harness`, `--requirements`, … instead of `--bma-harness`, `--bma-requirements`, …), and `agent.schema.json` accepts `harness` and `requirements`. The CLI's contract snapshot is beeos-managed-agents 3bdba0c61.
