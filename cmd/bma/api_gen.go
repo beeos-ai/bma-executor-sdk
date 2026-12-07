@@ -5,7 +5,7 @@
 package main
 
 // contractSource is the OpenAPI document the commands were generated from.
-const contractSource = "contracts/bma-api/bma.openapi.yaml sha256:a7fa947519a0d387e8b350e6f8dadacf49b56fccdd8a08beda36df9983565b4c"
+const contractSource = "contracts/bma-api/bma.openapi.yaml sha256:69233a71d869451e97f7be1d3ce75a69926782ac9eb57cca7e4e57d3154775ef"
 
 // apiOperations are the operations of the public BMA API, one command each.
 var apiOperations = []apiOp{

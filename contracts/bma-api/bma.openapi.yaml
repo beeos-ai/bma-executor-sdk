@@ -25066,7 +25066,7 @@ paths:
 webhooks:
   session.output_delivered:
     post:
-      operationId: sessionBmaOutputDelivered
+      operationId: sessionOutputDelivered
       x-bma-extension: true
       tags:
         - Webhooks
@@ -32089,6 +32089,10 @@ components:
             - string
             - "null"
           description: Cursor of the next page; send it as `page` with the same parameters. Null on the last page.
+        note:
+          type: string
+          description: Present only on an installation without a billing service. Usage metering is not included there, so every
+            page is empty.
     CreateDesktopSessionExtensionRequest:
       type: object
       description: Body of a desktop session create. Unknown fields are ignored.
@@ -35944,6 +35948,10 @@ components:
             - string
             - "null"
           description: Cursor of the next page; send it as `page` with the same parameters. Null on the last page.
+        note:
+          type: string
+          description: Present only on an installation without a billing service. Usage metering is not included there, so every
+            page is empty.
     Metadata:
       type: object
       description: Arbitrary key-value metadata. Maximum 16 pairs, keys up to 64 characters, values must be strings of up to
@@ -36796,68 +36804,6 @@ components:
         - supported
         - web_search
       description: Part of `ModelCapabilities`; not returned by BMA, which fills only `effort`.
-    SessionBmaPlacementEvent:
-      type: object
-      x-bma-event: true
-      description: "Session event `session.placement`: a scheduling decision for one role of the session. It only reports; it
-        triggers no action. Official clients ignore event types they do not know. Carries `sequence` like every other
-        session event."
-      required:
-        - type
-        - role
-        - outcome
-      properties:
-        type:
-          type: string
-          enum:
-            - session.placement
-          description: Always `session.placement`.
-        id:
-          type: string
-        processed_at:
-          type: string
-          format: date-time
-        role:
-          type: string
-          enum:
-            - brain
-            - hands
-        outcome:
-          type: string
-          enum:
-            - bound
-            - queued
-            - rebound
-            - released
-            - failed
-          description: "`bound`: a machine was chosen. `queued`: no candidate is available now (`reason` says why). `rebound`:
-            pool hands were lost and replaced from the same pool (the user directory and session files are restored from
-            the session's home backup; processes and memory state are not). `released`: the binding ended. `failed`: no
-            binding is possible any more (see the matching `session.error`)."
-        machine_id:
-          type:
-            - string
-            - "null"
-          description: The machine concerned; null for a platform-hosted brain.
-        reason:
-          type:
-            - string
-            - "null"
-          description: Why the outcome happened, for example `offline`, `draining`, `full`, `lease_busy` for `queued`. An open
-            set; receivers must accept values they do not know.
-        filtered:
-          type: object
-          description: How many candidates each filter removed, keyed by reason (for example `missing_capability_display`).
-          additionalProperties:
-            type: integer
-            minimum: 0
-        queued_for_ms:
-          type:
-            - integer
-            - "null"
-          minimum: 0
-          description: "For `bound` after a wait: how long the turn waited."
-      additionalProperties: false
     SessionExecutorConfig:
       type: object
       description: Turn settings of a session whose brain runs in an executor (`executor_config`). Every turn's `turn.start`
@@ -36992,6 +36938,68 @@ components:
           description: "The worst of the two roles: `failed`, else `queued` (waiting for something that can change; see the latest
             `session.placement` event), else `unbound` (a machine has not been claimed yet: pool hands are claimed at
             the first machine tool), else `bound`."
+      additionalProperties: false
+    SessionPlacementEvent:
+      type: object
+      x-bma-event: true
+      description: "Session event `session.placement`: a scheduling decision for one role of the session. It only reports; it
+        triggers no action. Official clients ignore event types they do not know. Carries `sequence` like every other
+        session event."
+      required:
+        - type
+        - role
+        - outcome
+      properties:
+        type:
+          type: string
+          enum:
+            - session.placement
+          description: Always `session.placement`.
+        id:
+          type: string
+        processed_at:
+          type: string
+          format: date-time
+        role:
+          type: string
+          enum:
+            - brain
+            - hands
+        outcome:
+          type: string
+          enum:
+            - bound
+            - queued
+            - rebound
+            - released
+            - failed
+          description: "`bound`: a machine was chosen. `queued`: no candidate is available now (`reason` says why). `rebound`:
+            pool hands were lost and replaced from the same pool (the user directory and session files are restored from
+            the session's home backup; processes and memory state are not). `released`: the binding ended. `failed`: no
+            binding is possible any more (see the matching `session.error`)."
+        machine_id:
+          type:
+            - string
+            - "null"
+          description: The machine concerned; null for a platform-hosted brain.
+        reason:
+          type:
+            - string
+            - "null"
+          description: Why the outcome happened, for example `offline`, `draining`, `full`, `lease_busy` for `queued`. An open
+            set; receivers must accept values they do not know.
+        filtered:
+          type: object
+          description: How many candidates each filter removed, keyed by reason (for example `missing_capability_display`).
+          additionalProperties:
+            type: integer
+            minimum: 0
+        queued_for_ms:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+          description: "For `bound` after a wait: how long the turn waited."
       additionalProperties: false
     SessionPlacementMachine:
       type: object
