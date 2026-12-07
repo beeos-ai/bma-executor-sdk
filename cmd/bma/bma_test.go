@@ -138,7 +138,7 @@ func TestDevicePollFollowsTheGrant(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		switch r.URL.Path {
 		case "/v1/auth/device_authorizations":
-			m, _ := in["bma_machine"].(map[string]any)
+			m, _ := in["machine"].(map[string]any)
 			if in["client_id"] != clientMachine || m["os"] != runtime.GOOS {
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -158,8 +158,8 @@ func TestDevicePollFollowsTheGrant(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok", "token_type": "bma_machine",
-				"bma_machine_id": "mch_1", "bma_workspace_id": "proj_1", "bma_display_name": "mini",
-				"bma_labels": []string{"home"}, "bma_executor_url": "https://executor.example"})
+				"machine_id": "mch_1", "workspace_id": "proj_1", "display_name": "mini",
+				"labels": []string{"home"}, "executor_url": "https://executor.example"})
 		}
 	}))
 	defer srv.Close()
@@ -172,7 +172,8 @@ func TestDevicePollFollowsTheGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.AccessToken != "tok" || g.MachineID != "mch_1" || g.ExecutorURL != "https://executor.example" || polls.Load() != 3 {
+	if g.AccessToken != "tok" || g.MachineID != "mch_1" || g.WorkspaceID != "proj_1" || g.DisplayName != "mini" ||
+		len(g.Labels) != 1 || g.ExecutorURL != "https://executor.example" || polls.Load() != 3 {
 		t.Fatalf("grant %+v after %d polls", g, polls.Load())
 	}
 }

@@ -278,7 +278,7 @@ func TestLoginWithTheDeviceGrantStoresTheTokenAndScope(t *testing.T) {
 		case "/v1/auth/device_authorizations":
 			_, _ = io.WriteString(w, `{"device_code":"dc","user_code":"ABCD-EFGH","verification_uri":"u","verification_uri_complete":"u?c","expires_in":60,"interval":0}`)
 		case "/v1/auth/device_authorizations/token":
-			_, _ = io.WriteString(w, `{"access_token":"bma_pat_v1_x","token_type":"bearer","bma_organization_id":"org_1","bma_workspace_id":"proj_1"}`)
+			_, _ = io.WriteString(w, `{"access_token":"bma_pat_v1_x","token_type":"bearer","organization_id":"org_1","workspace_id":"proj_1"}`)
 		}
 	})
 	dir := filepath.Join(t.TempDir(), "cfg")
