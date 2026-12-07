@@ -38,12 +38,12 @@ type deviceCodes struct {
 
 type deviceGrant struct {
 	AccessToken    string   `json:"access_token"`
-	OrganizationID string   `json:"bma_organization_id"`
-	MachineID      string   `json:"bma_machine_id"`
-	WorkspaceID    string   `json:"bma_workspace_id"`
-	DisplayName    string   `json:"bma_display_name"`
-	Labels         []string `json:"bma_labels"`
-	ExecutorURL    string   `json:"bma_executor_url"`
+	OrganizationID string   `json:"organization_id"`
+	MachineID      string   `json:"machine_id"`
+	WorkspaceID    string   `json:"workspace_id"`
+	DisplayName    string   `json:"display_name"`
+	Labels         []string `json:"labels"`
+	ExecutorURL    string   `json:"executor_url"`
 }
 
 // apiError is the error envelope of the BMA API.
@@ -97,8 +97,8 @@ func postJSON(ctx context.Context, url string, in, out any) (*apiError, error) {
 func startDevice(ctx context.Context, api, client, hostname string) (deviceCodes, error) {
 	var codes deviceCodes
 	e, err := postJSON(ctx, api+"/v1/auth/device_authorizations", map[string]any{
-		"client_id":   client,
-		"bma_machine": map[string]string{"hostname": hostname, "os": runtime.GOOS, "arch": runtime.GOARCH},
+		"client_id": client,
+		"machine":   map[string]string{"hostname": hostname, "os": runtime.GOOS, "arch": runtime.GOARCH},
 	}, &codes)
 	if err == nil && e != nil {
 		err = fmt.Errorf("starting the sign-in: %s", e)
