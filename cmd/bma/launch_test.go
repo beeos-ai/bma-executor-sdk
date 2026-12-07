@@ -103,7 +103,7 @@ func (f *fakeBMA) appendEvents(sid string, evs ...map[string]any) {
 		if ev["id"] == nil {
 			ev["id"] = fmt.Sprintf("sevt_%d", f.n)
 		}
-		ev["bma_sequence"] = f.n
+		ev["sequence"] = f.n
 		f.events[sid] = append(f.events[sid], ev)
 		switch ev["type"] {
 		case "session.status_running":
@@ -158,7 +158,7 @@ func (f *fakeBMA) turn(sid string, sent []map[string]any) {
 			default:
 				if strings.Contains(text, "write") {
 					f.files = append(f.files, map[string]any{"id": "file_out", "filename": "report.md", "scope": sid,
-						"bma_delivered": true})
+						"delivered": true})
 				}
 				f.appendEvents(sid, agentText("reply: "+strings.SplitN(text, "\n", 2)[0]), idle(stopEndTurn))
 			}
@@ -363,7 +363,7 @@ func (f *fakeBMA) serve(w http.ResponseWriter, r *http.Request) {
 			evs = keep
 		}
 		if q.Get("order") == "desc" {
-			sort.SliceStable(evs, func(i, j int) bool { return evs[i]["bma_sequence"].(int) > evs[j]["bma_sequence"].(int) })
+			sort.SliceStable(evs, func(i, j int) bool { return evs[i]["sequence"].(int) > evs[j]["sequence"].(int) })
 		}
 		if n, _ := strconv.Atoi(q.Get("limit")); n > 0 && len(evs) > n {
 			evs = evs[:n]
@@ -677,7 +677,7 @@ func TestWaitInterruptAndListStatus(t *testing.T) {
 	pollEvery = 10 * time.Millisecond
 	f.sessions = []map[string]any{{"id": "ses_a", "status": "idle"}, {"id": "ses_b", "status": "idle"},
 		{"id": "ses_c", "status": "running"}}
-	f.events["ses_b"] = []map[string]any{{"id": "e1", "type": "session.status_idle", "bma_sequence": 1,
+	f.events["ses_b"] = []map[string]any{{"id": "e1", "type": "session.status_idle", "sequence": 1,
 		"stop_reason": map[string]any{"type": stopRequiresAction, "event_ids": []any{"x"}}}}
 	if out, code := runCLI(t, apiEnv(url), "sessions", "list", "--status", "requires_action", "--query", ".[].id"); code != 0 || out != "ses_b\n" {
 		t.Fatalf("list requires_action: code %d out %q", code, out)
