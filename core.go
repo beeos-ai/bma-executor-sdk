@@ -208,6 +208,11 @@ type RunAs struct {
 	Groups []uint32
 	// Home and User replace the executor's HOME and USER.
 	Home, User string
+	// Cgroup, on Linux, is an open cgroup v2 directory every workload starts
+	// in (CLONE_INTO_CGROUP), so the executor can limit the workloads apart
+	// from itself. It must stay open while workloads start; nil keeps the
+	// executor's cgroup. Ignored on other systems.
+	Cgroup *os.File
 }
 
 // Handler serves one harness-to-executor request method registered by a

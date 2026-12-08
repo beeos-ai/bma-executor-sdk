@@ -39,7 +39,7 @@ func startTerminalPTY(argv []string, dir string, env []string, rows, cols uint16
 	cmd.Dir, cmd.Env = dir, env
 	attrs := &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	if runAs != nil {
-		attrs.Credential = &syscall.Credential{Uid: runAs.UID, Gid: runAs.GID, Groups: append([]uint32{}, runAs.Groups...)}
+		applyRunAs(attrs, runAs)
 	}
 	cmd.SysProcAttr = attrs
 	master, err := pty.StartWithAttrs(cmd, &pty.Winsize{Rows: rows, Cols: cols}, attrs)
