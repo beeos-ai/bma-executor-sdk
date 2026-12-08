@@ -155,7 +155,14 @@ func setCredential(cmd *exec.Cmd, runAs *RunAs) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	cmd.SysProcAttr.Credential = &syscall.Credential{
+	applyRunAs(cmd.SysProcAttr, runAs)
+}
+
+// applyRunAs sets the workload identity, and its cgroup where supported, on
+// attrs.
+func applyRunAs(attrs *syscall.SysProcAttr, runAs *RunAs) {
+	attrs.Credential = &syscall.Credential{
 		Uid: runAs.UID, Gid: runAs.GID, Groups: append([]uint32{}, runAs.Groups...),
 	}
+	setCgroup(attrs, runAs.Cgroup)
 }

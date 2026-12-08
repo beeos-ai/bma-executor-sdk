@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.43.0
+
+- Go: `RunAs.Cgroup` (Linux) is an open cgroup v2 directory every workload starts in (`CLONE_INTO_CGROUP`): bash, processes, PTY terminals, stdio MCP servers, brains and ACP agents run as the workload user. The executor can then limit the workloads' memory apart from itself, so a workload that fills the machine is OOM-killed in its own cgroup instead of starving the executor until it stops answering. Nil keeps the executor's cgroup, as before. TypeScript and Python are unchanged.
+
 ## 1.42.0
 
 - bma: `bma up` and `bma login` use the unprefixed names of the device authorization grant: the request sends `machine`, and the answer is read from `machine_id`, `workspace_id`, `organization_id`, `display_name`, `labels` and `executor_url`. Please upgrade the CLI: an older CLI cannot connect a computer or sign in once the platform stops sending the `bma_` names.
