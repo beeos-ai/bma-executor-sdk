@@ -326,6 +326,14 @@ type Client struct {
 	completedToolResults map[string]struct{}
 	seenToolCalls        map[string]struct{}
 	runningToolCalls     map[string]*runningToolCall
+	// work counts incoming requests and the async work they started
+	// (see Activity). lastWork is when work last began or ended.
+	work     int
+	lastWork time.Time
+	// quiesced refuses new harness work as executor_busy; quiesceRefused
+	// counts the requests refused since Quiesce.
+	quiesced             bool
+	quiesceRefused       int
 	toolHandlers         map[string]toolHandler
 	toolCallAccept       func(ToolCallParams) error
 	afterToolResults     []func(ToolCallParams)
@@ -1263,7 +1271,98 @@ func (c *Client) settle(id string, message rpcInbound) {
 	pending <- rpcOutcome{result: message.Result}
 }
 
+// quiesceExempt are the requests a quiesced executor still answers: they
+// start no work, and refusing them would leave work running or a session
+// the harness believes stopped.
+var quiesceExempt = map[string]bool{
+	MethodToolCancel:    true,
+	MethodSessionStop:   true,
+	MethodExecutorDrain: true,
+}
+
+// enterWork counts a harness request as work. It refuses (false) while
+// quiesced, except for quiesceExempt methods.
+func (c *Client) enterWork(method string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.quiesced && !quiesceExempt[method] {
+		c.quiesceRefused++
+		return false
+	}
+	c.work++
+	c.lastWork = time.Now()
+	return true
+}
+
+// holdWork extends an already admitted request past its reply. Acquire
+// the hold before the request returns, so Quiesce cannot slip in between.
+func (c *Client) holdWork() {
+	c.mu.Lock()
+	c.work++
+	c.lastWork = time.Now()
+	c.mu.Unlock()
+}
+
+func (c *Client) leaveWork() {
+	c.mu.Lock()
+	c.work--
+	c.lastWork = time.Now()
+	c.mu.Unlock()
+}
+
+// Quiesce stops taking new work from the harness if none is in progress,
+// atomically: it reports false, and changes nothing, while a request is
+// being answered, a tool or process result is pending, or an agent session
+// is still running a turn or delivering events. Once quiesced, a request that
+// would start work (tool.call, process.*, turn.start, session.assign, a
+// capability method) is answered executor_busy (-32009) before any ack, so
+// the harness knows it did not run and may send it again; tool.cancel,
+// session.stop and executor.drain are still served.
+//
+// An executor that ends its connection on its own (to register changed
+// capabilities) quiesces first, so the connection never ends under work it
+// accepted. Resume undoes it; QuiesceRefused tells whether the harness tried
+// to send work meanwhile. A new Client starts unquiesced.
+func (c *Client) Quiesce() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.work != 0 {
+		return false
+	}
+	c.quiesced, c.quiesceRefused = true, 0
+	return true
+}
+
+// Resume takes work again after Quiesce.
+func (c *Client) Resume() {
+	c.mu.Lock()
+	c.quiesced = false
+	c.mu.Unlock()
+}
+
+// QuiesceRefused is the number of requests refused since the last Quiesce.
+func (c *Client) QuiesceRefused() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.quiesceRefused
+}
+
+// Activity counts harness requests being answered, tool calls with an
+// outstanding result, processes through their final reads (at most one
+// minute after exit), and agent sessions running a turn or delivering events.
+// last records activity, not expiry of an unread process (zero before any).
+func (c *Client) Activity() (work int, last time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.work, c.lastWork
+}
+
 func (c *Client) dispatchRequest(conn *connection, id string, method string, params json.RawMessage) {
+	if !c.enterWork(method) {
+		c.respondHandlerError(conn, id, &RPCError{Code: CodeExecutorBusy, Message: "executor_reconnecting"})
+		return
+	}
+	defer c.leaveWork()
 	switch method {
 	case MethodToolCall:
 		var call ToolCallParams
@@ -1288,9 +1387,17 @@ func (c *Client) dispatchRequest(conn *connection, id string, method string, par
 			}
 		}
 		callCtx, started := c.beginToolCall(call)
+		if started {
+			// The call stays work until its result is reported, past
+			// this request's answer.
+			c.holdWork()
+		}
 		c.respondResult(conn, id, Ack{Accepted: true})
 		if started {
-			go c.runToolCall(callCtx, call)
+			go func() {
+				defer c.leaveWork()
+				c.runToolCall(callCtx, call)
+			}()
 			return
 		}
 		c.log(LogDebug, "duplicate tool.call for "+call.ToolCallID+" ignored", nil)

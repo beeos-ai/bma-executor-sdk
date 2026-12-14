@@ -18,6 +18,7 @@ import (
 // harness and one ready session.
 type processHarness struct {
 	executor *Executor
+	client   *Client
 	session  string
 	statuses chan ProcessStatusParams
 }
@@ -29,11 +30,11 @@ func newProcessHarness(t *testing.T, opts CoreOptions, process ProcessOptions) p
 		t.Fatal(err)
 	}
 	statuses := make(chan ProcessStatusParams, 256)
-	b, _ := attachInProcessHarness(t, core, "cloud", HarnessOptions{
+	b, client := attachInProcessHarness(t, core, "cloud", HarnessOptions{
 		OnProcessStatus: func(_ *Executor, status ProcessStatusParams) { statuses <- status },
 	}, nil)
 	session := readySession(t, b, SessionAssignParams{SessionID: "sess_p", Lease: Lease{Token: "lease"}})
-	return processHarness{executor: b.executor, session: session.ID(), statuses: statuses}
+	return processHarness{executor: b.executor, client: client, session: session.ID(), statuses: statuses}
 }
 
 func (h processHarness) start(t *testing.T, params ProcessStartParams) (ProcessState, error) {
