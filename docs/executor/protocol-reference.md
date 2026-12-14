@@ -123,6 +123,7 @@ The SDK clients (Go, TypeScript, Python) stop on `4003` and `4004`, and on 3 ref
 | `terminal.enabled` | `{enabled, kinds?, max_sessions?}` | yes | `terminal.open/attach/close` | [Available] |
 | `skills.install` | `{install}` | yes | `skill.install` | [Available] |
 | `artifacts.upload` | `{upload, max_bytes?}` | no (informational) | — | [Available] |
+| `computer_window_export` | bool | yes | Standalone `computer_action` with `action: "export_window_png"` requires `computer_use`, `computer_windows` and `session_files` | Go Core, opt-in |
 | `shell`, `files`, `mcp`, `chrome`, `computer_use`, `display` | see contract `schemas/executor.json` | no | — | [Available] (`display` is the v1 bool or v1.1 `{rfb}`) |
 | `workspace.backup` | `{backup}` | yes | `workspace.backup`; restore before register | [Available] |
 | `agent` | `AgentCapability` | yes | `turn.*`, `session.close`, `interaction.response` | contract and SDK [Available]; platform [Preview] (text input only), see [agent capability](agent-capability.md) |
@@ -240,7 +241,8 @@ Result `{accepted, session_id}`. Over capacity: `-32009` with `retryable:true`. 
 - Tool names: `bash`, `read`, `write`, `edit`, `glob`, `grep`, `list_files`, `computer_observe`, `computer_action`. Unserved tools: `-32012`, `data.capability:"tool:<name>"`.
 - `bash` input `{command, cwd?, timeout_ms?, env?}`; bmad implements only `bash`.
 - A repeated `tool_call_id` is `accepted:true` and **not re-executed**. bmad does not resend a finished result on a duplicate call; delivery relies on executor-side `tool.result` retries (§4.13). SDK `Harness.CallTool` records results and returns them on repeats.
-- The environment path maps work items to `bash`/`read`/`write`/`list_files`; **the machine path does not use `tool.call`**, it uses `process.*`.
+- The environment path maps work items to `bash`/`read`/`write`/`list_files`. Machine executors run processes via `process.*` and support computer tools via `tool.call` when advertised.
+- `computer_action` with `action: "export_window_png"` requires a previous observation of the same positive `pid` and `window_id`, an active file session and a fresh `output_name` matching `^[A-Za-z0-9][A-Za-z0-9_-]{0,119}\.png$`. Send it separately from batches. The harness sends `permission.mode: "always_ask"` after approval. A general allow cannot approve this call. A verified [window export](session-context.md#exporting-a-window-png) receipt confirms direct delivery. Read the digest from the first line and follow the second line's instructions for the final reply. The path belongs only to the remote session.
 
 ### 4.13 `tool.result`
 

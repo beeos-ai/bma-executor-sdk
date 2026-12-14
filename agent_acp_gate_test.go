@@ -413,10 +413,8 @@ func TestACPAgentRefusesAToolCallAfterItsTurnEnded(t *testing.T) {
 		p.Metadata = map[string]string{"tool_policy": `{"bash":"allow"}`}
 	})
 	assertIdle(t, f.platform.waitIdle(t, "turn_1"), TurnOutcomeCompleted)
-	home := os.Getenv("BMA_DSH_ACP_HOME")
-	if home == "" {
-		t.Skip("BMA_DSH_ACP_HOME is not set")
-	}
+	// The fixture launches its brain with this private state directory.
+	home := f.agent.opts.StateDir
 	if err := os.WriteFile(filepath.Join(home, "go"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +508,7 @@ func TestACPAgentToolGate(t *testing.T) {
 				cancel()
 			}
 			route := newLocalToolRoute(localRouteConfig{core: f.agent.opts.Core, sessionID: sid, turnID: turn, ledger: ledger, policy: tc.policy, ctx: turnCtx})
-			got := route.gate(RouteCall{ID: tc.call, Name: tc.tool, Input: tc.input, ApprovalID: tc.presented})
+			_, got := route.gate(RouteCall{ID: tc.call, Name: tc.tool, Input: tc.input, ApprovalID: tc.presented})
 			switch {
 			case tc.want == "" && got != nil:
 				t.Fatalf("refused: %+v", got)

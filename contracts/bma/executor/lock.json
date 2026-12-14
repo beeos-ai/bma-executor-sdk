@@ -1,31 +1,31 @@
 {
   "source_repository": "beeos-ai/beeos-managed-agents",
-  "source_commit": "ec517610a8348974c6ec8ed5736b8748b72352de",
+  "source_commit": "6654db8435686b854f6b6caf7fb850b77c2d16ef",
   "protocols": [
     "bma.executor.v1",
     "bma.executor.v1.1"
   ],
-  "contract_version": "2.19.0",
+  "contract_version": "2.23.0",
   "contract": {
     "contracts/bma/executor/examples/conformance.json": "482700b9f95dcf44da3c5f78fae05d45c1a15bf73d3cdc30b35ed69d50feb4ee",
-    "contracts/bma/executor/executor.asyncapi.yaml": "c9afefc876695854fbcf6337d0cc11866fb5af9821d0c95c5efa9ee75e541b3a",
-    "contracts/bma/executor/executor.openrpc.yaml": "aa03524f99432fef34cde350f1e98785204aa3e1a2b94327936e6547dadec3b3",
-    "contracts/bma/executor/schemas/agent.json": "239d76dfe0e5f7d834dd7c25de84546f93e7d8ab56b29ea41617b007a8ea1765",
+    "contracts/bma/executor/executor.asyncapi.yaml": "13675948a3e6e21bc9aec286f907764f18696aac5f2c5d1a3c3b8b7f9e9957a6",
+    "contracts/bma/executor/executor.openrpc.yaml": "9b50cbb2eb5637620b7e80b813960172b04610bc780921a8efa5aca9e48bbbdb",
+    "contracts/bma/executor/schemas/agent.json": "36307144d963089c34f50b3c8dc467d0bdc9466936534b129a3717118055f0ed",
     "contracts/bma/executor/schemas/common.json": "3eaee269d84a3ed1720c3a8d421e50f40d14f03c898d1a25e547922f97a7f8cc",
     "contracts/bma/executor/schemas/desktop.json": "82d62739b07c6a42df779a90d3f17c97a464bc57f3b9428a98498a2b6cf2cb03",
-    "contracts/bma/executor/schemas/executor.json": "0c0c794126c3134d95c32b7f0912d0d86d17037f15a7c6a1212b826704f9b019",
+    "contracts/bma/executor/schemas/executor.json": "b1085ad4278aaf1898d155d0e0610a6307f12faf904ccb70d6b3863d864a0d1e",
     "contracts/bma/executor/schemas/mcp.json": "e4e574914d89acc1eb9e4ed113ccca9a078e60eca89f366d20e5055f92629f5a",
     "contracts/bma/executor/schemas/process.json": "573976c0167de223fac80856ed12ecdccda4c08b90f895ff1713e287a597afb8",
     "contracts/bma/executor/schemas/session.json": "cd1e035fe7990cd9e0a3e2ac7c7ef3089e80dc9da6418877821b2419dff223d9",
     "contracts/bma/executor/schemas/skill.json": "40a4ee2c8a627f274a2fa8e3cff8789e8aa03b876c3dedf7b1533c48f069fe21",
     "contracts/bma/executor/schemas/terminal.json": "126a9aa7bd5c51dbc5074f1027f2aad8573cf2606c0744949ce0793b6c853ef1",
-    "contracts/bma/executor/schemas/tool.json": "53c66b1e95602c2b103925954dff694b70f16c088773f1b9d48b5bb0c5c62870",
+    "contracts/bma/executor/schemas/tool.json": "702f1cfce592da73dd7e694de722aab362b547270fb10edd9226f503a67876b9",
     "contracts/bma/executor/schemas/workspace.json": "2cfdaf9e0aaed2289b48edc18cef3aab2269db98ad2cc361251ddac9c7422a35"
   },
   "generated": {
-    "computer_tools_gen.go": "68b6b018126c8f7820a1812d5f4424bbe14b8679bff397e02ae04f8319a18115",
-    "generated.go": "4af56a175b181eeb6c61dfe0e3eade749c51e427260d47c42e8387e9a9cead18",
-    "python/src/bma_executor_sdk/generated.py": "d4a12da798d0c55cb837ca1a3165daca13f849607d91a15c5384f52b03ce66cf",
-    "typescript/src/generated/executor.ts": "3fc0251676739efb74484f125509699c952f46132d15837c3d132917ae394478"
+    "computer_tools_gen.go": "4ba9626c99d83ef768228d71c410222e0566cf5f1e922d4d0e9fa0a261db7844",
+    "generated.go": "e94a9c502f637c7f7fb74ad61295c47ac318a354ec057d28044739cafc95864b",
+    "python/src/bma_executor_sdk/generated.py": "d2789f85e2e4a789e3869d1fc63b061e15a140c8e9d252965e35970d1e468c1d",
+    "typescript/src/generated/executor.ts": "373ca871f7becf118b2a760e0b5dcd3535c93810f0d2d737162a727ac979b759"
   }
 }

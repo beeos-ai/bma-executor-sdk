@@ -633,6 +633,7 @@ func (c *Client) registeredCapabilities() Capabilities {
 	capabilities.ComputerUse = capabilities.ComputerUse && has(ToolNameComputerObserve) && has(ToolNameComputerAction)
 	capabilities.LocalMCP = capabilities.LocalMCP && has(ToolNameLocalMcpList) && has(ToolNameLocalMcpCall)
 	capabilities.ComputerWindows = capabilities.ComputerWindows && capabilities.ComputerUse
+	capabilities.ComputerWindowExport = capabilities.ComputerWindowExport && supportsWindowExport(capabilities)
 	capabilities.MaxControlFrameBytes = maxFrameBytes
 	return capabilities
 }

@@ -239,7 +239,8 @@ func (a *BrainHost) turnTools(config AgentTurnConfig, remote bool) ([]BrainTool,
 				Permission: cmp.Or(h.Permission, "ask")})
 		}
 		if !remote && a.opts.Core.opts.ComputerUse != nil {
-			tools = append(tools, localComputerObserve(a.opts.Core.opts.ComputerUse), localComputerAction(a.opts.Core.opts.ComputerUse, a.offersLocalBrowserProfile()))
+			core := a.opts.Core
+			tools = append(tools, localComputerObserve(core.opts.ComputerUse), localComputerAction(core.opts.ComputerUse, a.offersLocalBrowserProfile(), core.Capabilities().ComputerWindowExport))
 		}
 	}
 	if len(config.CustomTools) > 0 && !a.caps.CustomTools {

@@ -366,10 +366,14 @@ func browserInputSchema() map[string]any {
 // localComputerAction is computer_action for the backend: with windows or
 // without (ComputerWindowsBackend), and without the browser input unless the
 // backend offers it.
-func localComputerAction(backend ComputerUseBackend, allowExistingProfile bool) BrainTool {
+func localComputerAction(backend ComputerUseBackend, allowExistingProfile, export bool) BrainTool {
 	base := acpNativeComputerAction
 	if windowsAvailable(backend) {
 		base = acpComputerAction
+		if export {
+			base.Parameters = withBrowser(computerInputSchema(computerWindowExportActionInputSchemaJSON))
+			base.Description += "\n- To deliver a window as a PNG, observe it first, then call export_window_png separately with pid, window_id and a fresh output_name such as calc.png. It needs approval and returns a verified session file receipt."
+		}
 	}
 	existingProfile := allowExistingProfile && browserExistingProfileAvailable(backend)
 	if browserAvailable(backend) && !existingProfile {

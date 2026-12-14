@@ -213,6 +213,8 @@ type ComputerActionRequest struct {
 	// MenuPath are the menu labels of a menu action, from the menu bar to
 	// the item (2-16 labels, each 1-200 characters, trimmed).
 	MenuPath []string
+	// OutputName is the requested basename for export_window_png.
+	OutputName string
 	// Duration is how long hold_key holds its keys (contract 1.14.0).
 	Duration time.Duration
 	// Frame is the screenshot the coordinates refer to, filled by Core: for
@@ -284,7 +286,7 @@ func (c *Core) computerNeedsApproval(ctx context.Context, sessionID, tool string
 		return approver.NeedsObserveApproval(ctx, call.observe)
 	}
 	for _, step := range call.actions() {
-		if step.Action != ComputerActionWait && approver.NeedsActionApproval(ctx, step) {
+		if step.Action == ComputerActionExportWindowPNG || step.Action != ComputerActionWait && approver.NeedsActionApproval(ctx, step) {
 			return true
 		}
 	}
@@ -316,6 +318,7 @@ type computerInput struct {
 	ScrollAmount    int             `json:"scroll_amount"`
 	PID             int             `json:"pid"`
 	WindowID        int             `json:"window_id"`
+	OutputName      string          `json:"output_name"`
 	App             string          `json:"app"`
 	MenuPath        []string        `json:"menu_path"`
 	// Contract 1.14.0: hold_key / wait seconds, a batch, a zoom region.
@@ -422,6 +425,11 @@ func (c *Core) prepareComputer(ctx context.Context, key coreKey, tool string, ra
 		if err != nil {
 			return computerCall{}, err
 		}
+		if request.Action == ComputerActionExportWindowPNG {
+			if _, err := c.windowExportSession(key, request); err != nil {
+				return computerCall{}, err
+			}
+		}
 		call.action = request
 		return call, nil
 	}
@@ -431,6 +439,9 @@ func (c *Core) prepareComputer(ctx context.Context, key coreKey, tool string, ra
 	var paused float64
 	call.steps = make([]ComputerActionRequest, 0, len(input.Actions))
 	for i, step := range input.Actions {
+		if step.Action == ComputerActionExportWindowPNG {
+			return computerCall{}, errors.New("export_window_png must run individually, outside batches")
+		}
 		if step.Action == ComputerActionBrowser {
 			return computerCall{}, errors.New("browser operations must run individually, outside native batches")
 		}
@@ -575,6 +586,8 @@ func (c *Core) computerTool(ctx context.Context, key coreKey, params ToolCallPar
 		blocks, err = c.computerObserve(ctx, key, call.observe, limits)
 	case call.steps != nil:
 		return c.computerBatch(ctx, key, call.steps, limits), nil
+	case call.action.Action == ComputerActionExportWindowPNG:
+		blocks, err = c.exportWindowPNG(ctx, key, call.action, params.Permission)
 	default:
 		blocks, err = c.computerAction(ctx, call.action)
 	}
@@ -607,7 +620,7 @@ const actionSettle = time.Second
 // own observation.
 func attachesScreenshot(action string) bool {
 	switch action {
-	case ComputerActionClipboardRead, ComputerActionClipboardWrite, ComputerActionBrowser:
+	case ComputerActionClipboardRead, ComputerActionClipboardWrite, ComputerActionBrowser, ComputerActionExportWindowPNG:
 		return false
 	}
 	return true
@@ -853,6 +866,14 @@ func (in computerInput) actionRequest() (ComputerActionRequest, error) {
 	}
 	var err error
 	switch in.Action {
+	case ComputerActionExportWindowPNG:
+		if in.PID <= 0 || in.WindowID <= 0 || !windowOutputName.MatchString(in.OutputName) {
+			return request, errors.New("export_window_png needs positive pid, window_id and a simple PNG output_name such as calc.png")
+		}
+		if in.Browser != nil || in.Text != "" || in.Coordinate != nil || in.StartCoordinate != nil || in.Region != nil {
+			return request, errors.New("export_window_png takes only pid, window_id and output_name")
+		}
+		request.OutputName = in.OutputName
 	case ComputerActionBrowser:
 		if in.Browser == nil {
 			return request, errors.New("browser is required for action browser")
@@ -974,7 +995,7 @@ func (in computerInput) actionRequest() (ComputerActionRequest, error) {
 			return request, fmt.Errorf("text is longer than %d bytes", maxClipboardBytes)
 		}
 	default:
-		return request, fmt.Errorf("action %q is not click, type, key, scroll, drag, mouse_move, hold_key, wait, batch, open_app, menu, clipboard_read or clipboard_write", in.Action)
+		return request, fmt.Errorf("action %q is not click, type, key, scroll, drag, mouse_move, hold_key, wait, batch, open_app, menu, export_window_png, clipboard_read or clipboard_write", in.Action)
 	}
 	return request, nil
 }

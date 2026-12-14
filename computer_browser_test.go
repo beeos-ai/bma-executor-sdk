@@ -184,7 +184,7 @@ func TestExistingProfileSchemaStaysOnLocalDSH(t *testing.T) {
 	if !strings.Contains(string(raw), `"browser_use":true`) || strings.Contains(string(raw), `"browser_existing_profile"`) {
 		t.Fatalf("existing profile leaked into executor registration: %s", raw)
 	}
-	standard := localComputerAction(backend, false)
+	standard := localComputerAction(backend, false, false)
 	hostTools := []HostTool{{Name: standard.Name, Description: standard.Description, InputSchema: standard.Parameters}}
 	for _, tc := range []struct {
 		adapter BrainAdapter
