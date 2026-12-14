@@ -54,6 +54,9 @@ func newDSHAdapter() *dshAdapter {
 // localBrowserProfile marks the adapter with the local Chrome tool extension.
 func (*dshAdapter) localBrowserProfile() {}
 
+// DSH reloads a conversation when its working directory changes.
+func (*dshAdapter) supportsTurnCwd() {}
+
 type dshAdapter struct {
 	env   BrainEnv
 	proxy *acpModelProxy
@@ -72,6 +75,7 @@ type dshConv struct {
 	placeholder string
 	proc        *acpProcess
 	mode        string
+	cwd         string // bound by session/new or session/load
 	// tools are the turn's tools besides the six (BrainOpen.Tools); the
 	// custom tools among them are bound when the session opens.
 	tools  []BrainTool
@@ -197,16 +201,17 @@ func (a *dshAdapter) Open(ctx context.Context, req BrainOpen) (BrainSession, err
 		return nil, &AgentError{Code: AgentErrorCodeAgentError, Message: "the local conversation " + ref + " is not this session's (" + req.SessionID + ")"}
 	}
 	c, _ := req.Current.(*dshConv)
-	if c != nil && c.proc == proc && !sameBrainTools(dshCustomTools(c.tools), dshCustomTools(req.Tools)) {
-		// The agent binds its custom tools when the session opens: close it
-		// and load it again (its conversation is durable) with the new ones.
+	reuse := c != nil && c.proc == proc && c.Ready()
+	if reuse && (c.cwd != req.Cwd || !sameBrainTools(dshCustomTools(c.tools), dshCustomTools(req.Tools))) {
+		// DSH binds the working directory, system prompt and custom tools at
+		// open. Reload just this conversation with its durable history.
 		if err := c.Suspend(ctx); err != nil {
 			return nil, acpOpenError(proc, "agent session/close", err)
 		}
 		req.Ref, ref = c.ref, c.ref
-		c.proc = nil
+		reuse = false
 	}
-	if c == nil || c.proc != proc {
+	if !reuse {
 		c = &dshConv{a: a, id: dshWireID(ref), ref: ref, sessionID: req.SessionID, placeholder: c.placeholderOrNew()}
 		meta := map[string]any{"sessionId": dshWireID(ref), "systemPrompt": req.SystemPrompt, "model": a.modelMeta(c, req.Model, req.Metadata)}
 		if custom := dshCustomTools(req.Tools); len(custom) > 0 {
@@ -231,7 +236,7 @@ func (a *dshAdapter) Open(ctx context.Context, req BrainOpen) (BrainSession, err
 		if violation := acpToolsViolation(slices.Sorted(maps.Keys(brainToolNames(dshCustomTools(req.Tools)))), res.Meta.Bma.ToolCatalog); violation != "" {
 			return nil, &AgentError{Code: AgentErrorCodeAgentProtocolError, Message: violation}
 		}
-		c.proc, c.mode = proc, "default"
+		c.proc, c.mode, c.cwd = proc, "default", req.Cwd
 		a.mu.Lock()
 		a.convs[c.id] = c
 		a.mu.Unlock()
@@ -274,7 +279,16 @@ func (a *dshAdapter) modelMeta(c *dshConv, model string, metadata map[string]str
 
 func (c *dshConv) Ref() string { return c.ref }
 
-func (c *dshConv) Ready() bool { return c.proc != nil && c.proc.alive() }
+func (c *dshConv) Ready() bool {
+	if c.proc == nil || !c.proc.alive() {
+		return false
+	}
+	// Suspend removes the old binding under the adapter lock. Keep proc
+	// immutable for a concurrent Ready call while the session reloads.
+	c.a.mu.Lock()
+	defer c.a.mu.Unlock()
+	return c.a.convs[c.id] == c
+}
 
 func (c *dshConv) Prompt(ctx context.Context, in BrainInput, sink BrainSink) error {
 	if in.Model == nil || (in.Model.baseURL == "" && in.Model.platform == nil) {

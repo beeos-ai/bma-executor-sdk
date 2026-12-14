@@ -79,6 +79,8 @@ A session the executor holds no conversation for (its first turn, a fork's first
 - Image input (SDK `ACPAgent` 1.5.1): a `file` block with an image `mime_type` (png, jpeg, gif, webp) is downloaded by the executor and passed to the hosted ACP agent as an ACP `image` content block, only when the agent's `initialize` declared `promptCapabilities.image`. Limits follow the Anthropic API: 5 MB per image, longest side 8000 px, 100 images per input; the bytes must be the declared type. An image that cannot be handed over fails the turn with `session.error` (`agent_protocol_error`: the agent takes no images; `agent_error`: the image is refused or could not be downloaded). `file_inputs` / `harness.image_inputs` are declared only when the executor can fetch the file (host `InputFiles`, or the turn's tools endpoint with `PlatformTools`) and the agent takes images.
 - `deadline_ms` expiry: `session.error{error:{type:"timeout"}}` + `session.status_idle turn_outcome:"failed"`.
 
+**Go workspace selection (DSH).** Set `ACPAgentOptions.ResolveTurnCwd` to resolve an authorized directory by session ID on each local turn. Return a canonical absolute directory or an error. The executor ignores the caller's `cwd` and refuses the turn if resolution fails. Keep file and command access checks in place. The DSH adapter reloads only the affected conversation when its directory changes. The option is mutually exclusive with `AllowedRoots` and requires DSH. Remote tools with `PlatformTools` enabled retain their separate scratch workspace.
+
 ### 3.2 `turn.input` / `turn.cancel` / `session.close`
 
 - `turn.input{session_id, turn_id, input_id, input[]}`: idempotent by `input_id`; `turn_id` not running → `-32013` and the platform sends a new `turn.start`.
