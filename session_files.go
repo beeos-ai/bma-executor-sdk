@@ -163,6 +163,8 @@ type fileSession struct {
 	mountedStores int
 	mounts        map[string]mountedFile // by uploads-relative path
 	outputFile    map[string]*outputFile
+	outputsReady  bool                     // the anchor was verified for this session and its files synced
+	windowExports map[string]bool          // lower-case basenames reserved or already exported
 	memory        map[string]*memoryMirror // by memory store id
 }
 
@@ -342,7 +344,7 @@ func (f *SessionFiles) log(level LogLevel, message string, err error) {
 // prepare shows sessionID's files before processID starts. A replayed start
 // does not sync again. A failure fails the start: the agent would otherwise
 // run without the files it was given.
-func (f *SessionFiles) prepare(ctx context.Context, client *Client, sessionID, processID string) error {
+func (f *SessionFiles) prepare(ctx context.Context, client *Client, sessionID, processID string) (err error) {
 	if _, replayed := f.started.Load(processID); replayed {
 		return nil
 	}
@@ -354,7 +356,7 @@ func (f *SessionFiles) prepare(ctx context.Context, client *Client, sessionID, p
 	session := f.session(sessionID)
 	session.mu.Lock()
 	defer session.mu.Unlock()
-	session.setAnchor(client, processID, f.now())
+	defer func() { session.outputsReady = err == nil }()
 	session.lastActive = time.Now()
 	if err := session.unparkMemoryLocked(); err != nil {
 		f.log(LogWarn, "parked memory bases of "+sessionID+" not read", err)
@@ -367,6 +369,7 @@ func (f *SessionFiles) prepare(ctx context.Context, client *Client, sessionID, p
 	if manifest.SessionID != sessionID {
 		return fmt.Errorf("session files belong to %q, not %q", manifest.SessionID, sessionID)
 	}
+	session.setAnchor(client, processID, f.now())
 	if err := f.sessionDirs(session); err != nil {
 		return err
 	}
@@ -829,24 +832,29 @@ func (s *fileSession) uploadOutput(ctx context.Context, root *os.Root, rel strin
 		return digest, nil // touched, not changed
 	}
 	// From here on the digest is the content read, whatever the upload's fate.
+	_, err = s.postOutput(ctx, rel, digest, io.NewSectionReader(handle, 0, observed.size), observed.size)
+	return digest, err
+}
+
+func (s *fileSession) postOutput(ctx context.Context, rel, digest string, body io.Reader, size int64) (sessionOutputResult, error) {
+	var result sessionOutputResult
 	response, err := s.client.daemonDo(ctx, http.MethodPost,
 		"/processes/"+url.PathEscape(s.anchor)+"/session-outputs?path="+url.QueryEscape(rel),
-		io.NewSectionReader(handle, 0, observed.size), observed.size,
+		body, size,
 		http.Header{fileDigestHeader: {digest}, "Accept": {"application/json"}})
 	if err != nil {
-		return digest, err
+		return result, err
 	}
 	defer func() { _ = response.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(response.Body, maxSessionUploadResponse))
 	if err != nil {
-		return digest, err
+		return result, err
 	}
-	var result sessionOutputResult
 	if err := json.Unmarshal(raw, &result); err != nil {
-		return digest, fmt.Errorf("decode session output response: %w", err)
+		return result, fmt.Errorf("decode session output response: %w", err)
 	}
 	if result.Digest != digest {
-		return digest, fmt.Errorf("session output digest mismatch: sent %s, stored %s", digest, result.Digest)
+		return result, fmt.Errorf("session output digest mismatch: sent %s, stored %s", digest, result.Digest)
 	}
-	return digest, nil
+	return result, nil
 }

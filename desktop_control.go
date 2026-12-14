@@ -150,6 +150,15 @@ func (g *DesktopControlGate) BrowserExistingProfileAvailable() bool {
 
 // ComputerWindows implements ComputerWindowsBackend for the gated backend.
 func (g *DesktopControlGate) ComputerWindows() bool { return windowsAvailable(g.backend) }
+
+func (g *DesktopControlGate) ComputerWindowExport() bool {
+	return windowExportAvailable(g.backend)
+}
+
+func (g *DesktopControlGate) ConfirmWindowExport(ctx context.Context, req ComputerActionRequest, outputName string) error {
+	return confirmWindowExport(ctx, g.backend, req, outputName)
+}
+
 func (g *DesktopControlGate) lock(ctx context.Context) error {
 	select {
 	case g.input <- struct{}{}:
@@ -521,6 +530,11 @@ func (g *DesktopControlGate) Action(ctx context.Context, r ComputerActionRequest
 		return nil, ErrDesktopObservation
 	}
 	blocks, err := g.backend.Action(ctx, r)
+	if r.Action == ComputerActionExportWindowPNG {
+		// Export holds the same input fence, but only captures pixels.
+		// A failed capture leaves no keyboard or mouse input in flight.
+		return blocks, err
+	}
 	if pageObservation {
 		// A failed page snapshot dispatched no input. After handback a fresh
 		// page observation is the browser's equivalent of native Observe.

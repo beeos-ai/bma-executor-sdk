@@ -23,7 +23,7 @@
     },
     "ComputerAction": {
       "type": "string",
-      "description": "Input actions accepted by the computer_action tool. mouse_move, hold_key, wait and batch are contract 1.17.0 (additive); clipboard_read and clipboard_write are contract 1.24.0 (additive). open_app and menu (contract 2.11.0, additive) run only on an executor that declares capabilities.computer_windows; others refuse them.",
+      "description": "Input actions accepted by the computer_action tool. mouse_move, hold_key, wait and batch are contract 1.17.0 (additive); clipboard_read and clipboard_write are contract 1.24.0 (additive). open_app and menu (contract 2.11.0, additive) run only on an executor that declares capabilities.computer_windows; others refuse them. export_window_png (contract 2.23.0) requires computer_window_export and is never a batch step.",
       "enum": [
         "click",
         "type",
@@ -37,8 +37,12 @@
         "clipboard_read",
         "clipboard_write",
         "open_app",
-        "menu"
-      ]
+        "menu",
+        "export_window_png"
+      ],
+      "x-go-names": {
+        "export_window_png": "ComputerActionExportWindowPNG"
+      }
     },
     "PermissionMode": {
       "type": "string",
@@ -438,6 +442,11 @@
           "type": "string",
           "description": "Contract 2.11.0. App to open with open_app: its name such as \"TextEdit\", or its bundle id such as \"com.apple.TextEdit\"."
         },
+        "output_name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,119}\\.png$",
+          "description": "Contract 2.23.0. Required for export_window_png. A PNG filename in this session's outputs. Use a plain basename such as calc.png."
+        },
         "menu_path": {
           "type": "array",
           "items": {
@@ -458,7 +467,12 @@
         "actions": {
           "type": "array",
           "items": {
-            "$ref": "tool.json#/$defs/ComputerActionInput"
+            "$ref": "tool.json#/$defs/ComputerActionInput",
+            "not": {
+              "properties": {
+                "action": { "const": "export_window_png" }
+              }
+            }
           },
           "minItems": 1,
           "maxItems": 20,
@@ -468,6 +482,15 @@
       "required": [
         "action"
       ],
+      "if": { "properties": { "action": { "const": "export_window_png" } } },
+      "then": {
+        "required": ["pid", "window_id", "output_name"],
+        "properties": {
+          "pid": { "minimum": 1 },
+          "window_id": { "minimum": 1 }
+        },
+        "not": { "required": ["actions"] }
+      },
       "additionalProperties": true
     },
     "ImageLimits": {

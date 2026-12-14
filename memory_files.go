@@ -106,7 +106,7 @@ func (f *SessionFiles) MemoryDir(sessionID string) string {
 // output uploads. A brain on the machine runs its tools without a process, so
 // this sync before each of its turns is what shows them its files and
 // collects their outputs.
-func (f *SessionFiles) syncSession(ctx context.Context, client *Client, sessionID, token string) error {
+func (f *SessionFiles) syncSession(ctx context.Context, client *Client, sessionID, token string) (err error) {
 	if !sessionIDPattern.MatchString(sessionID) {
 		return fmt.Errorf("agent session id %q is not a safe directory name", sessionID)
 	}
@@ -118,6 +118,7 @@ func (f *SessionFiles) syncSession(ctx context.Context, client *Client, sessionI
 	session := f.session(sessionID)
 	session.mu.Lock()
 	defer session.mu.Unlock()
+	defer func() { session.outputsReady = err == nil }()
 	session.lastActive = time.Now()
 	if err := session.unparkMemoryLocked(); err != nil {
 		f.log(LogWarn, "parked memory bases of "+sessionID+" not read", err)

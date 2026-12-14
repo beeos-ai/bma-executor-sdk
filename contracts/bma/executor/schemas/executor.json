@@ -454,9 +454,24 @@
           "type": "boolean",
           "description": "Serves local_mcp_list and local_mcp_call for device-authorized connections. Independent from the raw MCP transport. Absent means false."
         },
+        "computer_window_export": {
+          "type": "boolean",
+          "description": "Contract 2.23.0. Supports the standalone computer_action export_window_png. Requires computer_use, computer_windows and session_files. The executor uploads a PNG of the specified window as a session output before reporting success. Absent or false disables export."
+        },
         "computer_windows": {
           "type": "boolean",
           "description": "Contract 2.11.0. The computer use backend sees windows: computer_observe lists the screen's windows and observes one window (pid and window_id) with its accessibility tree, computer_action targets one window and runs open_app and menu. Requires computer_use. Absent or false: screenshots and screen coordinates only (an X11 desktop), so the platform's tool descriptions promise no windows."
+        }
+      },
+      "if": {
+        "required": ["computer_window_export"],
+        "properties": { "computer_window_export": { "const": true } }
+      },
+      "then": {
+        "required": ["computer_use", "computer_windows", "session_files"],
+        "properties": {
+          "computer_use": { "const": true },
+          "computer_windows": { "const": true }
         }
       },
       "required": [],

@@ -342,6 +342,8 @@ Run from the repository root:
 
 ## Tests
 
+Run `go test -race . -run 'Test(ComputerWindowExport|LocalToolRouteWindowExport)'` for [approved window exports](docs/executor/session-context.md#exporting-a-window-png). The tests use a simulated desktop and session file server to check the exact PNG bytes, the first-line digest receipt, the instructions to skip local checks after delivery, window and session boundaries, approval and refusal paths.
+
 ```sh
 go vet ./... && go test -race ./...
 ```

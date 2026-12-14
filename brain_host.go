@@ -1322,6 +1322,7 @@ func (t *acpTurn) ToolUse(call BrainCall, permission string) {
 	if permission == "" {
 		permission = t.policyOf(call.Name)
 	}
+	permission = windowExportPolicy(permission, call.Name, call.Input)
 	undecided := t.ledger.call(call.ID).Decision == ""
 	switch {
 	case permission != "deny" && undecided && t.checkComputer(ctx, call) != nil:
@@ -1418,7 +1419,7 @@ func (t *acpTurn) Permission(ctx context.Context, call BrainCall) BrainDecision 
 	a := t.agent
 	sessionID := t.turn.SessionID()
 	interactionID := ApprovalID(sessionID, t.turnID, call.ID)
-	permission := t.policyOf(call.Name)
+	permission := windowExportPolicy(t.policyOf(call.Name), call.Name, call.Input)
 	ctx, refusal := t.checkBrowserRoute(ctx, call)
 	if refusal != nil {
 		t.toolUse(call.ID, call.Name, call.Input, "deny")

@@ -4,9 +4,11 @@ package bmaexecutor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -88,6 +90,70 @@ func TestLocalToolRouteRecordApproval(t *testing.T) {
 	wantExecuted(t, route.Call(context.Background(), RouteCall{ID: "c1", Name: "bash", Input: run, ApprovalID: id}))
 	if !fileExists(opts.Workspace, "ok.txt") {
 		t.Fatal("the approved call did not run in the workspace")
+	}
+}
+
+func TestLocalToolRouteWindowExportRequiresSpecificApproval(t *testing.T) {
+	route, _ := newLocalRoute(t, func(o *LocalToolRouteOptions) {
+		o.ToolPolicy[ToolNameComputerAction] = "allow"
+	})
+	call := RouteCall{ID: "export", Name: ToolNameComputerAction, Input: map[string]any{
+		"action": ComputerActionExportWindowPNG, "pid": 18, "window_id": 42, "output_name": "calc.png",
+	}}
+	_, refusal := route.gate(call)
+	wantRefused(t, refusal, "approval_required")
+	id := ApprovalID(rigSession, rigTurn, call.ID)
+	request := InteractionRequestParams{InteractionID: id, ToolName: call.Name, ToolInput: call.Input}
+	noErr(t, route.RecordApproval(call.ID, request, InteractionResponseParams{InteractionID: id, Outcome: InteractionOutcomeAllow}))
+	if _, refusal := route.gate(call); refusal != nil {
+		t.Fatalf("approved export refused %v", refusal)
+	}
+	call.Input["output_name"] = "changed.png"
+	_, refusal = route.gate(call)
+	wantRefused(t, refusal, "approval_invalid")
+}
+
+func TestLocalToolRouteWindowExportTypedInput(t *testing.T) {
+	type customAction string
+	rig := newWindowExportRig(t, true)
+	rig.syncAndObserve(t)
+	route, _ := newLocalRoute(t, func(o *LocalToolRouteOptions) {
+		o.Core = rig.core
+		o.SessionID = rig.session.ID()
+		o.ToolPolicy[ToolNameComputerAction] = "allow"
+		o.ToolPolicy[ToolNameComputerObserve] = "allow"
+	})
+	defer route.CloseSession()
+	ctx := t.Context()
+	target := map[string]any{"pid": 18, "window_id": 42}
+	wantExecuted(t, route.Call(ctx, RouteCall{ID: "look", Name: ToolNameComputerObserve, Input: target}))
+	for _, action := range []any{customAction(ComputerActionExportWindowPNG), json.RawMessage(`"export_window_png"`)} {
+		input := map[string]any{"action": action, "pid": 18, "window_id": 42, "output_name": "typed.png"}
+		call := RouteCall{ID: "typed", Name: ToolNameComputerAction, Input: input}
+		wantRefused(t, route.Call(ctx, call), "approval_required")
+	}
+	if len(rig.daemon.uploaded()) != 0 {
+		t.Fatal("unapproved export reached the file daemon")
+	}
+	input := map[string]any{"action": json.RawMessage(`"export_window_png"`), "pid": 18, "window_id": 42, "output_name": "typed.png"}
+	call := RouteCall{ID: "typed", Name: ToolNameComputerAction, Input: input}
+	id := ApprovalID(route.sessionID, route.turnID, call.ID)
+	request := InteractionRequestParams{InteractionID: id, ToolName: call.Name, ToolInput: input}
+	noErr(t, route.RecordApproval(call.ID, request, InteractionResponseParams{InteractionID: id, Outcome: InteractionOutcomeAllow}))
+	hash, refusal := route.gate(call)
+	if hash == "" || refusal != nil {
+		t.Fatalf("missing approval for typed input: %v", refusal)
+	}
+	// Check what reaches Core even if a hook changes the map after approval.
+	input["output_name"] = "changed.png"
+	text, failed, _ := route.runComputer(ctx, call.ID, call.Name, input, hash)
+	if !failed || !strings.Contains(text, "approval_required") || rig.confirm.confirmed.Load() != 0 {
+		t.Fatalf("changed input after approval: %s", text)
+	}
+	input["output_name"] = "typed.png"
+	wantExecuted(t, route.Call(ctx, call))
+	if len(rig.daemon.uploaded()) != 1 {
+		t.Fatal("approved export was not uploaded")
 	}
 }
 

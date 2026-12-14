@@ -339,6 +339,10 @@ func acpCapPolicy(policy, ceiling map[string]string) map[string]string {
 // acpInputHash identifies a tool call's input (map keys are sorted by encoding/json).
 func acpInputHash(input map[string]any) string {
 	raw, _ := json.Marshal(input)
+	return acpRawInputHash(raw)
+}
+
+func acpRawInputHash(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -452,31 +456,32 @@ func (r *LocalToolRoute) checkBrowserScope(ctx context.Context, scope browserToo
 
 // gate is the executor's own check before a tool runs, the local copy of the
 // platform gateway's (ADR-0005): the brain is not trusted to have asked.
-// It returns nil when the call may run (see LocalToolRoute for the rules).
-func (r *LocalToolRoute) gate(c RouteCall) *RouteResult {
+// The hash is present only for an approved call, before startCall records
+// the input it will execute. A policy allow has no approval hash.
+func (r *LocalToolRoute) gate(c RouteCall) (approvalHash string, denial *RouteResult) {
 	if r.ctx.Err() != nil || r.ledger.turnID() != r.turnID {
-		return staleToolTurn()
+		return "", staleToolTurn()
 	}
-	switch permission := r.policy[c.Name]; permission {
+	switch permission := windowExportPolicy(r.policy[c.Name], c.Name, c.Input); permission {
 	case "allow":
-		return nil
+		return "", nil
 	case "deny":
-		return refused("permission_denied", fmt.Sprintf("the %s tool is not allowed in this session", c.Name))
+		return "", refused("permission_denied", fmt.Sprintf("the %s tool is not allowed in this session", c.Name))
 	}
 	call := r.ledger.call(c.ID)
 	switch {
 	case call.Decision == "" && c.ApprovalID != "":
-		return refused("approval_invalid", "no answer of the user is recorded for the approval presented")
+		return "", refused("approval_invalid", "no answer of the user is recorded for the approval presented")
 	case call.Decision == "":
-		return refused("approval_required", fmt.Sprintf("the %s tool needs the user's approval and none was given for this call", c.Name))
+		return "", refused("approval_required", fmt.Sprintf("the %s tool needs the user's approval and none was given for this call", c.Name))
 	case call.Decision != acpDecisionAllow:
-		return refused("approval_invalid", "the user did not approve this call")
+		return "", refused("approval_invalid", "the user did not approve this call")
 	case call.InteractionID != ApprovalID(r.sessionID, r.turnID, c.ID) || (c.ApprovalID != "" && c.ApprovalID != call.InteractionID):
-		return refused("approval_invalid", "the approval belongs to another session, turn or call")
+		return "", refused("approval_invalid", "the approval belongs to another session, turn or call")
 	case call.ToolName != c.Name || !matchesACPInputHash(c.Input, call.InputHash):
-		return refused("approval_invalid", "the approval was given for another tool or input")
+		return "", refused("approval_invalid", "the approval was given for another tool or input")
 	}
-	return nil
+	return call.InputHash, nil
 }
 
 // runOnce runs a tool call at most once across executor restarts: the
@@ -513,7 +518,8 @@ func (r *LocalToolRoute) runOnce(ctx context.Context, c RouteCall, scope browser
 		r.logf(LogWarn, fmt.Sprintf("tool call %s (%s) of session %s refused before its approval: %s", c.ID, c.Name, r.sessionID, checks.Code))
 		return recordRefusal(checks)
 	}
-	if denied := r.gate(c); denied != nil {
+	approvalHash, denied := r.gate(c)
+	if denied != nil {
 		r.logf(LogWarn, fmt.Sprintf("tool call %s (%s) of session %s refused: %s", c.ID, c.Name, r.sessionID, denied.Text))
 		return denied
 	}
@@ -573,7 +579,7 @@ func (r *LocalToolRoute) runOnce(ctx context.Context, c RouteCall, scope browser
 	case c.Name == ToolNameBash:
 		text, isError, background = r.runBash(ctx, c.ID, c.Input, plan)
 	case r.core.hasComputerTool(c.Name):
-		text, isError, images = r.runComputer(ctx, c.ID, c.Name, c.Input)
+		text, isError, images = r.runComputer(ctx, c.ID, c.Name, c.Input, approvalHash)
 	default:
 		text, isError = r.runTool(fileAccessChecked(ctx), c.ID, c.Name, c.Input)
 	}
@@ -623,9 +629,13 @@ func (r *LocalToolRoute) checkComputer(ctx context.Context, c RouteCall) (contex
 // runComputer runs computer_observe / computer_action in Core (its
 // ComputerUseBackend): the text blocks are the text, the image blocks the
 // images. The ledger keeps the text only.
-func (r *LocalToolRoute) runComputer(ctx context.Context, callID, name string, in map[string]any) (string, bool, []ContentBlock) {
+func (r *LocalToolRoute) runComputer(ctx context.Context, callID, name string, in map[string]any, approvalHash string) (string, bool, []ContentBlock) {
 	raw, _ := json.Marshal(in)
-	result := r.core.toolCall(ctx, acpBrain, ToolCallParams{SessionID: r.sessionID, ToolCallID: callID, Tool: name, Input: raw})
+	params := ToolCallParams{SessionID: r.sessionID, ToolCallID: callID, Tool: name, Input: raw}
+	if approvalHash != "" && acpRawInputHash(raw) == approvalHash {
+		params.Permission = &ToolPermission{Mode: PermissionModeAlwaysAsk}
+	}
+	result := r.core.toolCall(ctx, acpBrain, params)
 	var texts []string
 	var images []ContentBlock
 	for _, block := range result.Content {

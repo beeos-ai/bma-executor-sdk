@@ -497,6 +497,7 @@ func (c *Core) Capabilities() Capabilities {
 	capabilities.ComputerUse = c.opts.ComputerUse != nil
 	capabilities.BrowserUse = c.opts.AdvertiseBrowserUse && browserAvailable(c.opts.ComputerUse)
 	capabilities.ComputerWindows = windowsAvailable(c.opts.ComputerUse)
+	export := c.files.Load() != nil && windowExportAvailable(c.opts.ComputerUse)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, capability := range c.capabilities {
@@ -504,6 +505,7 @@ func (c *Core) Capabilities() Capabilities {
 			capability.Advertise(&capabilities)
 		}
 	}
+	capabilities.ComputerWindowExport = export && supportsWindowExport(capabilities)
 	return capabilities
 }
 

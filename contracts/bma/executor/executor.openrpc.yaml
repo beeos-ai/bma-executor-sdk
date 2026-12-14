@@ -1,7 +1,7 @@
 openrpc: 1.2.6
 info:
   title: BMA Executor Protocol
-  version: 2.19.0
+  version: 2.23.0
   description: >-
     Machine-readable method catalog for bma.executor.v1 and bma.executor.v1.1, the outbound
     WebSocket + JSON-RPC 2.0 contract between a BMA harness and an executor. The prose lives in
@@ -1838,6 +1838,15 @@ methods:
           turn and its retries. The executor must enforce the mode before running any tool. It must refuse
           incompatible browser modes and desktop fallbacks. Absent leaves the tool's normal mode selection
           available. This field is for a hosted DSH turn on the same machine as its tools.
+          model_api_format (contract 2.20.0, with model_base_url): the API format the model proxy serves the
+          turn's model in, messages (Anthropic Messages: POST <model_base_url>/messages with the model token
+          in x-api-key) when the model's provider speaks it; absent means OpenAI Chat Completions
+          (POST <model_base_url>/chat/completions). The proxy never translates between formats: a call in
+          another format is refused 400 with error code model_protocol_mismatch.
+          model_thinking_types and model_effort_levels (contract 2.21.0, with model_base_url): comma-separated,
+          what the model's provider list states the model accepts for thinking (adaptive, enabled, disabled) and
+          its effort levels; absent when it states nothing, and the executor then sends the model no thinking
+          configuration (its default applies).
         schema:
           type: object
           additionalProperties:
