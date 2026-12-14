@@ -36,11 +36,11 @@ func newSessionFilesHarness(t *testing.T, daemon *fakeDaemonFiles, launch ...fun
 	if capabilities := core.Capabilities(); capabilities.SessionFiles == nil || capabilities.SessionFiles.Root != root || !capabilities.SessionFiles.Memory {
 		t.Fatalf("session_files capability = %+v", capabilities.SessionFiles)
 	}
-	b, _ := attachInProcess(t, core, "cloud", func(o *Options) {
+	b, client := attachInProcess(t, core, "cloud", func(o *Options) {
 		o.BaseURL, o.EnvironmentKey = server.URL, "mtok"
 	})
 	session := readySession(t, b, SessionAssignParams{SessionID: "sess_files", Lease: Lease{Token: "lease"}})
-	return processHarness{executor: b.executor, session: session.ID()}, files, root
+	return processHarness{executor: b.executor, client: client, session: session.ID()}, files, root
 }
 
 func TestSessionFilesPerSessionLayoutConcurrentSessions(t *testing.T) {

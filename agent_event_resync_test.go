@@ -36,6 +36,8 @@ type resyncPlatform struct {
 	failures map[int]JSONRPCError
 	// refuse lists event types refused for good, every time.
 	refuse map[string]bool
+	// idleUnavailable simulates a storage outage while persisting status_idle.
+	idleUnavailable bool
 	// reused: the platform holds other events at every sequence up to acked
 	// (the executor numbers from a sequence it already used).
 	reused  bool
@@ -63,6 +65,9 @@ func (p *resyncPlatform) answer(params agentSessionEventParams) (any, *JSONRPCEr
 	p.calls++
 	if failure, ok := p.failures[call]; ok {
 		return nil, &failure
+	}
+	if p.idleUnavailable && kind == AgentEventTypeSessionStatusIdle {
+		return nil, &JSONRPCError{Code: CodeInternalError, Message: "temporary persistence failure"}
 	}
 	if p.refuse[kind] {
 		return nil, &JSONRPCError{Code: CodeInvalidParams, Message: "bad event"}
@@ -131,6 +136,7 @@ func (p *resyncPlatform) hasIdle() bool {
 // resyncAgent emits three events, then waits for release or the turn's end
 // and records context.Cause of the turn.
 type resyncAgent struct {
+	client  *Client
 	release chan struct{}
 	causes  chan error
 }
@@ -197,13 +203,90 @@ func runResync(t *testing.T, platform *resyncPlatform, release chan struct{}) *r
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent := &resyncAgent{release: release, causes: make(chan error, 1)}
+	agent := &resyncAgent{client: client, release: release, causes: make(chan error, 1)}
 	client.ServeAgent(agent, AgentCapability{Enabled: true, MaxSessions: 1})
 	if _, err := client.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Stop(context.Background(), "test done") })
 	return agent
+}
+
+// A configuration change can replace the entire client. Keep the turn
+// counted even after the last message is acknowledged, then keep its
+// session.status_idle counted through storage failures and retries.
+func TestAgentQuiesceWaitsForIdleAck(t *testing.T) {
+	platform := newResyncPlatform()
+	platform.idleUnavailable = true
+	release := make(chan struct{})
+	client := runResync(t, platform, release).client
+	platform.waitFor(t, "the last message", func() bool { return platform.acked == 4 })
+	s, _ := client.agent.session("ses_1", false)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := s.flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertBusy := func(phase string) {
+		t.Helper()
+		count, _ := client.Activity()
+		if quiesced := client.Quiesce(); count < 1 || quiesced {
+			t.Errorf("%s: want busy session preventing quiesce, got work=%d quiesced=%v", phase, count, quiesced)
+			client.Resume()
+		}
+	}
+	assertBusy("turn still running, empty outbox")
+	close(release)
+	platform.waitFor(t, "idle retry", func() bool { return platform.calls >= 6 })
+	waitFor(t, func() bool { return client.agent.active.Load() == 0 })
+	assertBusy("turn ended, idle not yet acknowledged")
+
+	platform.mu.Lock()
+	platform.idleUnavailable = false
+	platform.mu.Unlock()
+	platform.waitFor(t, "idle after recovery", platform.hasIdle)
+	waitFor(t, func() bool { return work(client) == 0 })
+	if !client.Quiesce() {
+		t.Fatal("acknowledged idle blocked quiesce")
+	}
+	platform.mu.Lock()
+	defer platform.mu.Unlock()
+	if len(platform.stored) != 5 || platform.stored[4].kind != AgentEventTypeSessionStatusIdle {
+		t.Fatalf("stored = %v; want exactly one idle", platform.kinds())
+	}
+}
+
+func TestAgentQuiesceReleasesSettledOutbox(t *testing.T) {
+	for _, mode := range []string{"already persisted", "permanent rejection", "client stopped", "lease expired"} {
+		t.Run(mode, func(t *testing.T) {
+			p := newResyncPlatform()
+			switch mode {
+			case "already persisted":
+				p.failures[4] = JSONRPCError{Code: CodeConflict, Data: &JSONRPCErrorData{ExpectedSequence: 6}}
+			case "permanent rejection":
+				p.refuse[AgentEventTypeSessionStatusIdle] = true
+			default:
+				p.idleUnavailable = true
+			}
+			release := make(chan struct{})
+			close(release)
+			client := runResync(t, p, release).client
+			p.waitFor(t, "idle attempt", func() bool { return p.calls >= 5 })
+			waitFor(t, func() bool { return client.agent.active.Load() == 0 })
+			switch mode {
+			case "client stopped":
+				if err := client.Stop(t.Context(), "test done"); err != nil {
+					t.Fatal(err)
+				}
+			case "lease expired":
+				client.agent.sessionsLost([]string{"ses_1"})
+			}
+			waitFor(t, func() bool { return work(client) == 0 })
+			if !client.Quiesce() {
+				t.Fatal("retained work after settling the outbox")
+			}
+		})
+	}
 }
 
 func TestAgentEventPlatformFailureResentInPlace(t *testing.T) {

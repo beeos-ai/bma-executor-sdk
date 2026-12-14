@@ -163,10 +163,7 @@ func (r *agentRuntime) loseSession(s *agentSession) {
 	if err := r.handler.CloseSession(ctx, s.id, AgentSessionLostReason); err != nil {
 		r.client.log(LogWarn, "session "+s.id+" was not closed after the executor lease expired", err)
 	}
-	s.mu.Lock()
-	s.closed = true
-	s.mu.Unlock()
-	s.signal()
+	s.markClosed()
 	r.mu.Lock()
 	if r.sessions[s.id] == s {
 		delete(r.sessions, s.id)
@@ -219,6 +216,7 @@ type agentSession struct {
 	drained     chan struct{} // closed while the outbox is empty
 	closed      bool
 	closing     bool
+	working     bool // one client work hold while running a turn or delivering its events
 	maintenance *agentContextMaintenance
 	turn        *AgentTurn
 	// lastUsed orders idle sessions for suspension (least recent first): a
@@ -712,6 +710,7 @@ func (r *agentRuntime) turnStart(ctx context.Context, params TurnStartParams) (T
 	}
 	result.TurnID = params.TurnID
 	s.results[params.TurnID] = turnStartReceipt{result: result, requireExisting: requireExisting}
+	s.updateWorkLocked()
 	s.mu.Unlock()
 	go r.runTurn(turnCtx, turn)
 	return result, nil
@@ -738,6 +737,7 @@ func (s *agentSession) finishTurn(turn *AgentTurn) {
 	owned := s.turn == turn
 	if owned {
 		s.turn = nil
+		s.updateWorkLocked()
 		s.lastUsed = s.runtime.uses.Add(1)
 	}
 	s.mu.Unlock()
@@ -957,11 +957,8 @@ func (r *agentRuntime) sessionClose(ctx context.Context, params SessionClosePara
 	if err := r.handler.CloseSession(ctx, s.id, params.Reason); err != nil {
 		return SessionCloseResult{}, err
 	}
-	s.mu.Lock()
-	s.closed = true
-	s.mu.Unlock()
+	s.markClosed()
 	closed = true
-	s.signal()
 	r.mu.Lock()
 	delete(r.sessions, s.id)
 	r.mu.Unlock()
@@ -1012,6 +1009,34 @@ func (r *agentRuntime) customToolResult(_ context.Context, params AgentCustomToo
 	s.customDone[params.ToolUseID] = true
 	waiter <- params
 	return CustomToolResultResult{Accepted: true}, nil
+}
+
+// updateWorkLocked counts this session once, from acceptance of turn.start
+// until both RunTurn and delivery of session.status_idle are done. Either
+// may finish first. A replacement terminal event or a new turn on the same
+// session keeps the same hold. The running-turn slot is separate: a slow
+// ACK must not consume it. Called with s.mu held.
+func (s *agentSession) updateWorkLocked() {
+	working := !s.closed && (s.turn != nil || len(s.outbox) != 0)
+	if s.working == working {
+		return
+	}
+	s.working = working
+	if working {
+		s.runtime.client.holdWork()
+	} else {
+		s.runtime.client.leaveWork()
+	}
+}
+
+// No session that has been explicitly closed, lost its lease or lost its
+// sender permanently should keep the client from quiescing.
+func (s *agentSession) markClosed() {
+	s.mu.Lock()
+	s.closed = true
+	s.updateWorkLocked()
+	s.mu.Unlock()
+	s.signal()
 }
 
 // --- outbox ---
@@ -1073,6 +1098,7 @@ func (s *agentSession) flush(ctx context.Context) error {
 // renumbers the unacknowledged events from it, and any other rejection ends
 // the event's turn at that sequence (endTurn).
 func (s *agentSession) sendLoop() {
+	defer s.markClosed()
 	c := s.runtime.client
 	for {
 		s.mu.Lock()
@@ -1129,6 +1155,7 @@ func (s *agentSession) sendLoop() {
 		s.mu.Lock()
 		s.outbox = s.outbox[1:]
 		if len(s.outbox) == 0 {
+			s.updateWorkLocked()
 			close(s.drained)
 		}
 		s.mu.Unlock()
@@ -1146,6 +1173,7 @@ func (s *agentSession) resync(expected int64, reused bool) {
 			s.outbox = s.outbox[1:]
 		}
 		if len(s.outbox) == 0 {
+			s.updateWorkLocked()
 			close(s.drained)
 		}
 		return

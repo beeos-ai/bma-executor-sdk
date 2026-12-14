@@ -358,6 +358,7 @@ type process struct {
 	// filesSession is the agent session whose outputs the read reporting
 	// this process's end uploads ("" for none).
 	filesSession string
+	delivery     *processDelivery
 }
 
 // signal delivers sig to the process group, or stops a file transfer.
@@ -613,6 +614,8 @@ func (p *processes) start(ctx context.Context, req Request) (result any, err err
 	}
 	proc.specHash = hash
 	proc.filesSession = plan.filesSession
+	// Only the creator owns a hold. Replaying a start reuses it.
+	proc.delivery = holdProcessDelivery(req.Client, proc.stderrMode == StderrMerge || proc.pty || params.FileTransfer != nil)
 	table.processes[params.ProcessID] = proc
 	table.mu.Unlock()
 	if files := p.opts.SessionFiles; files != nil && proc.filesSession != "" {
@@ -1026,6 +1029,7 @@ func (t *processTable) retainEndedLocked() {
 	for i, e := range all {
 		if len(all)-i > maxRetainedEnded {
 			delete(t.processes, e.p.id)
+			e.p.delivery.release()
 			if e.p.tree != nil {
 				e.p.tree.release()
 			}
@@ -1091,6 +1095,7 @@ func (p *processes) watch(session *CoreSession, table *processTable, proc *proce
 		proc.stdinClosed = true
 	}
 	proc.endedAt = time.Now()
+	proc.delivery.ended()
 	close(proc.exited)
 	proc.notifyLocked()
 	status := ProcessStatusParams{
@@ -1159,6 +1164,9 @@ func (p *processes) read(ctx context.Context, req Request) (any, error) {
 		// silent success (the platform reads again while one is pending).
 		result.SessionOutputs = p.opts.SessionFiles.flush(ctx, proc.filesSession)
 		result.SessionMemory = p.opts.SessionFiles.flushMemory(ctx, proc.filesSession)
+	}
+	if err == nil {
+		proc.delivery.read(result)
 	}
 	return result, err
 }
@@ -1345,6 +1353,7 @@ func (t *processTable) terminateAll(grace time.Duration) {
 		go func() {
 			defer wg.Done()
 			terminate(p, grace)
+			p.delivery.release()
 			if p.tree != nil {
 				p.tree.killAll()
 			}
