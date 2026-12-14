@@ -161,6 +161,13 @@ type ACPAgentOptions struct {
 	// AllowedRoots bound a turn's cwd (default: Core's work root). A turn
 	// without cwd works in Core's per-session workspace.
 	AllowedRoots []string
+	// ResolveTurnCwd lets a trusted DSH host choose the exact workspace from a
+	// session grant on every local turn, including a resumed conversation.
+	// It replaces AllowedRoots: the platform's cwd is ignored and a refusal
+	// never falls back to a default directory. Return an existing, absolute,
+	// symlink-resolved directory. Calls for different sessions can overlap.
+	// For remote hands the host still uses its scratch workspace.
+	ResolveTurnCwd func(ctx context.Context, sessionID string) (string, error)
 	// Upstream is the model endpoint used when the platform hands none, for
 	// a brain whose model requests the host forwards. Required for such a
 	// brain unless PlatformModel.
@@ -489,7 +496,15 @@ func NewBrainHost(ctx context.Context, adapter BrainAdapter, opts ACPAgentOption
 	if opts.KillGrace <= 0 {
 		opts.KillGrace = DefaultACPKillGrace
 	}
-	if len(opts.AllowedRoots) == 0 {
+	if opts.ResolveTurnCwd != nil && len(opts.AllowedRoots) != 0 {
+		return nil, errors.New("bmaexecutor: ResolveTurnCwd and AllowedRoots are mutually exclusive")
+	}
+	if opts.ResolveTurnCwd != nil {
+		if _, ok := adapter.(interface{ supportsTurnCwd() }); !ok {
+			return nil, errors.New("bmaexecutor: adapter does not support ResolveTurnCwd")
+		}
+	}
+	if opts.ResolveTurnCwd == nil && len(opts.AllowedRoots) == 0 {
 		opts.AllowedRoots = []string{opts.Core.opts.WorkRoot}
 	}
 	for i, root := range opts.AllowedRoots {
@@ -622,12 +637,15 @@ func (a *BrainHost) OpenTurn(ctx context.Context, params TurnStartParams) (TurnS
 	}
 	requestedCwd, handsCwd := config.Cwd, ""
 	if remote {
+		if a.opts.ResolveTurnCwd != nil && !a.opts.PlatformTools {
+			return TurnStartResult{}, NewReasonError(CodeForbidden, ReasonSessionRejected, "remote tools are not enabled")
+		}
 		requestedCwd, handsCwd = "", config.Cwd
 		if handsCwd == "" && config.EnvironmentInfo != nil {
 			handsCwd = config.EnvironmentInfo.Cwd
 		}
 	}
-	cwd, err := a.turnCwd(params.SessionID, requestedCwd)
+	cwd, err := a.turnCwd(ctx, params.SessionID, requestedCwd, remote)
 	if err != nil {
 		return TurnStartResult{}, err
 	}
@@ -646,6 +664,17 @@ func (a *BrainHost) OpenTurn(ctx context.Context, params TurnStartParams) (TurnS
 	receipt, err := inputSkillReceipt(params.InputID, config.InputSkills)
 	if err != nil {
 		return TurnStartResult{}, err
+	}
+	// Turn starts are serialized per session, but a canceled turn's
+	// asynchronous open can outlive it. Don't adopt a different workspace
+	// or permission policy, or replace the ledger for a refused turn.
+	a.mu.Lock()
+	prev := a.sessions[params.SessionID]
+	conflict := prev != nil && prev.opening != nil &&
+		(prev.plan.cwd != cwd || prev.plan.mode != mode || handsAreRemote(prev.plan.params.Metadata) != remote)
+	a.mu.Unlock()
+	if conflict {
+		return TurnStartResult{}, NewReasonError(CodeResourceUnavailable, "retry_later", "the previous session configuration is still opening")
 	}
 	ledger, err := a.ledger(params.SessionID)
 	if err == nil {
@@ -893,9 +922,13 @@ func (a *BrainHost) CloseSession(ctx context.Context, sessionID, _ string) error
 	s := a.sessions[sessionID]
 	delete(a.sessions, sessionID)
 	delete(a.suspended, sessionID) // a suspended session has no brain conversation left to close
+	var brain BrainSession
+	if s != nil {
+		brain = s.brain
+	}
 	a.mu.Unlock()
-	if s != nil && s.brain != nil && s.brain.Ready() {
-		if err := s.brain.Close(ctx); err != nil {
+	if brain != nil && brain.Ready() {
+		if err := brain.Close(ctx); err != nil {
 			a.log(LogDebug, "brain session close "+sessionID, err)
 		}
 	}
@@ -1182,7 +1215,19 @@ func acpAgentModels(models []AgentModel, efforts []string) []AgentModel {
 	return out
 }
 
-func (a *BrainHost) turnCwd(sessionID, requested string) (string, error) {
+func (a *BrainHost) turnCwd(ctx context.Context, sessionID, requested string, remote bool) (string, error) {
+	if resolve := a.opts.ResolveTurnCwd; resolve != nil && !remote {
+		dir, err := resolve(ctx, sessionID)
+		if err != nil {
+			return "", err
+		}
+		// A symlink substituted after admission must not silently redirect
+		// the grant. Never reveal the host path in a refusal.
+		if !validTurnDirectory(dir) {
+			return "", NewReasonError(CodeForbidden, ReasonWorkspaceUnavailable, "the authorized workspace is unavailable")
+		}
+		return dir, nil
+	}
 	if requested == "" {
 		dir := a.opts.Core.workspace(acpBrain, sessionID)
 		runAs, err := a.opts.Core.sessionRunAs(coreKey{acpBrain, sessionID}, acpBrain, SessionAssignParams{SessionID: sessionID})
@@ -1203,6 +1248,18 @@ func (a *BrainHost) turnCwd(sessionID, requested string) (string, error) {
 		}
 	}
 	return "", &RPCError{Code: CodeForbidden, Message: "forbidden: cwd is outside the executor's allowed roots"}
+}
+
+func validTurnDirectory(dir string) bool {
+	if !filepath.IsAbs(dir) {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil || real != dir {
+		return false
+	}
+	info, err := os.Lstat(real)
+	return err == nil && info.IsDir()
 }
 
 func (a *BrainHost) session(id string) *acpSession {
