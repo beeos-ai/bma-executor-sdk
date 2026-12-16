@@ -171,6 +171,26 @@ paths:
                     and `custom` tools run by the client. BMA also accepts `image_generation_20261201`, which enables
                     image generation. A later toolset of the same kind or server replaces an earlier one; a repeated
                     custom tool name keeps the first. Null is the same as omitting it."
+                harness:
+                  oneOf:
+                    - $ref: "#/components/schemas/AgentHarness"
+                    - type: "null"
+                  description: The brain for the agent. Omitted keeps the current one on update; changing it creates a new agent version.
+                  x-bma-extension: true
+                requirements:
+                  oneOf:
+                    - $ref: "#/components/schemas/AgentRequirements"
+                    - type: "null"
+                  description: What the agent requires of its hands machine (`hands.os`, `hands.capabilities`), checked against the
+                    environment's candidates when a session is created. A constraint, never a location. Omitted keeps
+                    the current value on update, null clears it; a change creates a new agent version.
+                  x-bma-extension: true
+                auth:
+                  oneOf:
+                    - $ref: "#/components/schemas/MCPServerAuth"
+                    - type: "null"
+                  description: Property of an entry of `mcp_servers[]`. The project secret the MCP server authenticates with.
+                  x-bma-extension: true
               required:
                 - model
                 - name
@@ -867,6 +887,26 @@ paths:
                   description: The version the update is based on, an integer of at least 1 (from a create, retrieve or update answer).
                     When it is not the agent's current version the update fails with 409. Omit it to update
                     unconditionally.
+                harness:
+                  oneOf:
+                    - $ref: "#/components/schemas/AgentHarness"
+                    - type: "null"
+                  description: The brain for the agent. Omitted keeps the current one on update; changing it creates a new agent version.
+                  x-bma-extension: true
+                requirements:
+                  oneOf:
+                    - $ref: "#/components/schemas/AgentRequirements"
+                    - type: "null"
+                  description: What the agent requires of its hands machine (`hands.os`, `hands.capabilities`), checked against the
+                    environment's candidates when a session is created. A constraint, never a location. Omitted keeps
+                    the current value on update, null clears it; a change creates a new agent version.
+                  x-bma-extension: true
+                auth:
+                  oneOf:
+                    - $ref: "#/components/schemas/MCPServerAuth"
+                    - type: "null"
+                  description: Property of an entry of `mcp_servers[]`. The project secret the MCP server authenticates with.
+                  x-bma-extension: true
             example:
               version: 1
               system: You triage customer support tickets. Ask before closing or escalating a ticket.
@@ -1555,8 +1595,9 @@ paths:
         platform restarted it. | Wait for the Retry-After interval, then retry; the next use restarts the executor
         again. |
 
-        | 409 | `conflict_error` | `machine_offline` | The machine's executor is not connected. | Retry the same request
-        after a short delay. |
+        | 409 | `conflict_error` | `machine_offline` | The machine's executor is not connected. | Wait for the
+        Retry-After interval (2 seconds), then retry the same request; keep backing off while it persists (an offline
+        device or BYO machine may stay offline). |
 
         | 409 | `conflict_error` | `machine_rebuilding` | The machine is being rebuilt onto a new template. | Wait for
         the Retry-After interval, then retry. |
@@ -1962,8 +2003,9 @@ paths:
         | 409 | `conflict_error` | `lease_expired` | The presented `lease_id` is not the live lease. | Re-read the
         resource, resolve the conflicting state, then send the request again. |
 
-        | 409 | `conflict_error` | `machine_offline` | The machine's executor is not connected. | Retry the same request
-        after a short delay. |
+        | 409 | `conflict_error` | `machine_offline` | The machine's executor is not connected. | Wait for the
+        Retry-After interval (2 seconds), then retry the same request; keep backing off while it persists (an offline
+        device or BYO machine may stay offline). |
 
         | 409 | `conflict_error` | `media_session_closed` | `holder` is not an admitted viewer of the running capture,
         or the capture is not running. | Open a new live media session. |
@@ -2500,8 +2542,9 @@ paths:
         machine already ended the lease without a hand-back; acquire control again. | Re-read the resource, resolve the
         conflicting state, then send the request again. |
 
-        | 409 | `conflict_error` | `machine_offline` | The machine's executor is not connected. | Retry the same request
-        after a short delay. |
+        | 409 | `conflict_error` | `machine_offline` | The machine's executor is not connected. | Wait for the
+        Retry-After interval (2 seconds), then retry the same request; keep backing off while it persists (an offline
+        device or BYO machine may stay offline). |
 
         | 409 | `conflict_error` | `media_session_closed` | The live-media capture ended meanwhile. | Open a new live
         media session. |
@@ -2821,8 +2864,9 @@ paths:
         | 409 | `conflict_error` | `lease_expired` | The presented `lease_id` is not the live lease. | Re-read the
         resource, resolve the conflicting state, then send the request again. |
 
-        | 409 | `conflict_error` | `machine_offline` | The machine's executor is not connected. | Retry the same request
-        after a short delay. |
+        | 409 | `conflict_error` | `machine_offline` | The machine's executor is not connected. | Wait for the
+        Retry-After interval (2 seconds), then retry the same request; keep backing off while it persists (an offline
+        device or BYO machine may stay offline). |
 
         | 409 | `conflict_error` | `media_session_closed` | The live-media capture ended meanwhile. | Open a new live
         media session. |
@@ -3038,8 +3082,9 @@ paths:
         lease, or the live-media machine already ended the lease; acquire control again. | Re-read the resource, resolve
         the conflicting state, then send the request again. |
 
-        | 409 | `conflict_error` | `machine_offline` | The machine's executor is not connected. | Retry the same request
-        after a short delay. |
+        | 409 | `conflict_error` | `machine_offline` | The machine's executor is not connected. | Wait for the
+        Retry-After interval (2 seconds), then retry the same request; keep backing off while it persists (an offline
+        device or BYO machine may stay offline). |
 
         | 409 | `conflict_error` | `media_session_closed` | The holder is no longer an admitted viewer of the running
         capture, or the capture is not running. | Open a new live media session. |
@@ -3594,7 +3639,8 @@ paths:
         was ended; retry. | Retry the same request after a short delay. |
 
         | 409 | `conflict_error` | `machine_offline` | The viewer holds control and the machine's executor is not
-        connected to take it back. | Retry the same request after a short delay. |
+        connected to take it back. | Wait for the Retry-After interval (2 seconds), then retry the same request; keep
+        backing off while it persists (an offline device or BYO machine may stay offline). |
 
         | 409 | `conflict_error` | `media_session_closed` | The capture ended while the viewer's control lease was taken
         back. | Open a new live media session. |
@@ -3712,6 +3758,28 @@ paths:
                     - null
                   description: Optional. Only `organization` (or null) is accepted; `account` is rejected with `invalid_request`. Either
                     way the environment belongs to the workspace the request acts in.
+                desktop:
+                  oneOf:
+                    - $ref: "#/components/schemas/EnvironmentDesktop"
+                    - type: "null"
+                  description: Desktop defaults of the environment, such as the wallpaper of new desktops.
+                  x-bma-extension: true
+                harness:
+                  oneOf:
+                    - $ref: "#/components/schemas/EnvironmentHarness"
+                    - type: "null"
+                  description: The brain of the environment's sessions whose session and agent name none. Omitted keeps the current value
+                    on update; null or kind `default` clears it (the platform default applies); rejected on an
+                    environment projected from a machine. A change only affects sessions created after it.
+                  x-bma-extension: true
+                placement:
+                  oneOf:
+                    - $ref: "#/components/schemas/EnvironmentPlacement"
+                    - type: "null"
+                  description: Where the environment puts the brain and where the hands come from, and the scheduling timeouts. Omitted
+                    keeps the current value on update, null clears it (the brain location is then derived again);
+                    rejected on an environment projected from a machine.
+                  x-bma-extension: true
               required:
                 - name
             example:
@@ -4266,6 +4334,28 @@ paths:
                     - null
                   description: Only `organization` (or null) is accepted, and it changes nothing; `account` is rejected with
                     `invalid_request`.
+                desktop:
+                  oneOf:
+                    - $ref: "#/components/schemas/EnvironmentDesktop"
+                    - type: "null"
+                  description: Desktop defaults of the environment, such as the wallpaper of new desktops.
+                  x-bma-extension: true
+                harness:
+                  oneOf:
+                    - $ref: "#/components/schemas/EnvironmentHarness"
+                    - type: "null"
+                  description: The brain of the environment's sessions whose session and agent name none. Omitted keeps the current value
+                    on update; null or kind `default` clears it (the platform default applies); rejected on an
+                    environment projected from a machine. A change only affects sessions created after it.
+                  x-bma-extension: true
+                placement:
+                  oneOf:
+                    - $ref: "#/components/schemas/EnvironmentPlacement"
+                    - type: "null"
+                  description: Where the environment puts the brain and where the hands come from, and the scheduling timeouts. Omitted
+                    keeps the current value on update, null clears it (the brain location is then derived again);
+                    rejected on an environment projected from a machine.
+                  x-bma-extension: true
             example:
               description: Python sandbox for the nightly import
               config:
@@ -12642,6 +12732,12 @@ paths:
                       - string
                       - "null"
                     description: ID of the last item of this page; null when the page is empty.
+                  allowed_fallback_models:
+                    type: array
+                    items:
+                      type: string
+                    description: The models a request may fall back to; always an empty list (BMA declares no fallback model).
+                    x-bma-extension: true
               example:
                 data:
                   - type: model
@@ -17433,6 +17529,41 @@ paths:
                     type: string
                   description: Vaults (`vlt_` IDs) whose credentials the session's agent uses, at most 50, distinct, first vault first.
                     Each must exist in the workspace and not be archived.
+                model_override:
+                  oneOf:
+                    - $ref: "#/components/schemas/AgentModelOverrideInput"
+                    - $ref: "#/components/schemas/AgentModelOverridePatch"
+                    - type: "null"
+                  description: The one shape of a session model override. On create it needs `model` and lasts for the session
+                    (`expires_with_session` defaults to true unless `ttl_seconds` is sent); it replaces the deprecated
+                    `agent.model.api_url/api_key/api_format/context_window_tokens/max_output_tokens/auto_compact_window_tokens`,
+                    which are still accepted (answered with `Deprecation` and a `Link ... rel="successor-version"`
+                    header) but cannot be combined with it. On update, an object with `model` replaces the override; an
+                    object without `model` patches it; null revokes it. `api_key` is write-only.
+                  x-bma-extension: true
+                executor_config:
+                  oneOf:
+                    - $ref: "#/components/schemas/SessionExecutorConfig"
+                    - type: "null"
+                  description: The session's executor turn settings (`cwd`, `thinking_level`, BYO-only `model`), passed as they are in the
+                    `config` of every turn of a brain that runs in an executor. Omitted keeps them on update, an object
+                    replaces them as a whole, null clears them.
+                  x-bma-extension: true
+                harness:
+                  oneOf:
+                    - $ref: "#/components/schemas/SessionHarness"
+                    - type: "null"
+                  description: Overrides the brain for this session; omitted, null or kind `default` inherits (the agent's, else the
+                    environment's, else the platform default). `placement` is derived from the environment and is not
+                    accepted.
+                  x-bma-extension: true
+                placement:
+                  oneOf:
+                    - $ref: "#/components/schemas/SessionPlacementRequest"
+                    - type: "null"
+                  description: Chooses the brain and hands machine for this session among the environment's candidates; omitted lets the
+                    scheduler choose.
+                  x-bma-extension: true
               required:
                 - agent
                 - environment_id
@@ -18328,6 +18459,54 @@ paths:
                     Vault IDs (`vlt_*`) to attach to the session. Not yet supported; requests setting this field are
                     rejected. Reserved for future use.
                   x-bma-unsupported: Refused with 400 `unsupported_session_override`.
+                model_override:
+                  oneOf:
+                    - $ref: "#/components/schemas/AgentModelOverrideInput"
+                    - $ref: "#/components/schemas/AgentModelOverridePatch"
+                    - type: "null"
+                  description: The one shape of a session model override. On create it needs `model` and lasts for the session
+                    (`expires_with_session` defaults to true unless `ttl_seconds` is sent); it replaces the deprecated
+                    `agent.model.api_url/api_key/api_format/context_window_tokens/max_output_tokens/auto_compact_window_tokens`,
+                    which are still accepted (answered with `Deprecation` and a `Link ... rel="successor-version"`
+                    header) but cannot be combined with it. On update, an object with `model` replaces the override; an
+                    object without `model` patches it; null revokes it. `api_key` is write-only.
+                  x-bma-extension: true
+                executor_config:
+                  oneOf:
+                    - $ref: "#/components/schemas/SessionExecutorConfig"
+                    - type: "null"
+                  description: The session's executor turn settings (`cwd`, `thinking_level`, BYO-only `model`), passed as they are in the
+                    `config` of every turn of a brain that runs in an executor. Omitted keeps them on update, an object
+                    replaces them as a whole, null clears them.
+                  x-bma-extension: true
+                skills:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - skill_id
+                    properties:
+                      type:
+                        type: string
+                        enum:
+                          - custom
+                        description: Always `custom`.
+                      skill_id:
+                        type: string
+                        description: The ID of a skill visible to the session's workspace (`skl_` followed by 26 lowercase base32 characters).
+                      version:
+                        type: string
+                        description: The version to freeze (`skr_` followed by 26 lowercase base32 characters); omitted means the latest valid
+                          one at this moment.
+                  description: "Skills to add to a session that already exists. Each is frozen to the version it resolves to with this
+                    request (omitted or `latest` means the latest valid one now) and installed on the session's machine
+                    before the next turn's `turn.start`. The list only ever grows: a skill the session runs at that
+                    version changes nothing, and another version of it is `skill_version_conflict`. The official
+                    `agent.skills` member stays refused, because it replaces what the session already froze."
+                  x-bma-extension: true
             example:
               title: Q3 revenue report (final)
               metadata:
@@ -22324,7 +22503,8 @@ paths:
         |
 
         | 409 | `conflict_error` | `machine_offline` | The session is stored closed but the machine's executor is not
-        connected to end its PTY; retry the close. | Retry the same request after a short delay. |
+        connected to end its PTY; retry the close. | Wait for the Retry-After interval (2 seconds), then retry the same
+        request; keep backing off while it persists (an offline device or BYO machine may stay offline). |
       x-bma-auth: "Organization API key (`x-api-key: bma_org_v1_...`), personal access token or OAuth access token
         (`Authorization: Bearer ...`), or a signed-in dashboard session; a user credential that is not bound to one
         organization names it with `bma-organization-id`. The workspace role admin, developer or operator in the
@@ -25489,65 +25669,62 @@ components:
         - ephemeral
     AgentModelOverride:
       type: object
+      description: A session's model override as reads show it; never the key.
       additionalProperties: false
       required:
-        - id
-        - agent_id
-        - session_id
         - model
         - api_format
+        - api_variant
         - base_url
+        - endpoint_path
         - fingerprint
-        - created_at
-        - expires_with_session
+        - key_hint
         - status
+        - expires_at
+        - expires_with_session
+        - created_at
       properties:
-        id:
-          type: string
-        agent_id:
-          type: string
-        session_id:
-          type: string
-          pattern: ^ses_[a-z2-7]{26}$
         model:
           type: string
+          description: The provider model slug the session's turns use.
         api_format:
           type: string
+          description: The provider API the model is called with (`provider.api_format` of the override).
         api_variant:
           type: string
+          description: The provider dialect of that API (`provider.api_variant` of the override).
         base_url:
           type: string
+          description: The provider origin the model is called at.
         endpoint_path:
           type: string
+          description: The path of the provider endpoint, under `base_url`.
         fingerprint:
           type: string
           description: First 16 hex chars of sha256(key).
         key_hint:
-          type: string
-          description: Last 4 characters of the key, never the key.
+          type:
+            - string
+            - "null"
+          description: Last 4 characters of the key, never the key; null when not recorded.
         status:
           type: string
           enum:
             - active
-            - expired
-            - revoked
-        consume_after_turn:
-          type: boolean
-        created_at:
-          type: string
-          format: date-time
-        expires_with_session:
-          type: boolean
-          description: The override stays active until its session is archived.
+          description: Always `active`; an expired or revoked override reads as null.
         expires_at:
           type:
             - string
             - "null"
           format: date-time
-          description: Absent for a session-lifetime override.
-        revoked_at:
+          description: When the override expires; null for a session-lifetime override.
+        expires_with_session:
+          type: boolean
+          description: The override stays active until its session is archived.
+        created_at:
           type: string
           format: date-time
+          description: When the override was set.
     AgentModelOverrideInput:
       type: object
       additionalProperties: false
@@ -25560,6 +25737,7 @@ components:
           maxLength: 200
           description: Provider model slug (for example gpt-4.1-mini).
         provider:
+          description: The provider the model is called at; required with `model`.
           $ref: "#/components/schemas/AgentModelOverrideProvider"
         api_key:
           type: string
@@ -25571,7 +25749,7 @@ components:
           type: integer
           minimum: 300
           maximum: 86400
-          default: 3600
+          description: Seconds the override stays active; omitted, it lasts as long as the session.
         expires_with_session:
           type: boolean
           default: false
@@ -25602,17 +25780,21 @@ components:
           type: string
           minLength: 1
           maxLength: 200
+          description: A new provider model slug.
         provider:
+          description: A new provider for the model.
           $ref: "#/components/schemas/AgentModelOverrideProvider"
         api_key:
           type: string
           minLength: 8
           maxLength: 4096
           writeOnly: true
+          description: A new key. Write-only. Never returned, logged, or emitted; encrypted at rest.
         ttl_seconds:
           type: integer
           minimum: 300
           maximum: 86400
+          description: A new lifetime in seconds, counted from this update.
     AgentModelOverrideProvider:
       type: object
       additionalProperties: false
@@ -25626,12 +25808,14 @@ components:
             - openai-responses
             - openai-chat-completions
             - anthropic-messages
+          description: The provider API the model is called with.
         api_variant:
           type: string
           enum:
             - default
             - openrouter
           default: default
+          description: The provider dialect of that API; `openrouter` for OpenRouter.
         base_url:
           type: string
           format: uri
@@ -25643,6 +25827,7 @@ components:
           pattern: ^/
           maxLength: 512
           default: /v1/chat/completions
+          description: The path of the provider endpoint, under `base_url`.
     AgentProfileID:
       description: Agent ID (`aprf_…`), as `/v1/agents` returns it.
       type: string
@@ -25847,6 +26032,23 @@ components:
             Object type.
 
             For API Keys, this is always `"api_key"`.
+        last_used_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: When the key last authenticated (at most a minute stale); null when it never has.
+          x-bma-extension: true
+        role:
+          type: string
+          description: "`member`: a key of the workspaces in `workspace_ids`; `admin`: a key of the whole organization."
+          x-bma-extension: true
+        workspace_ids:
+          type: array
+          items:
+            type: string
+          description: The workspaces (`proj_…`) a `member` key acts in; empty for an `admin` key.
+          x-bma-extension: true
       required:
         - id
         - created_at
@@ -26031,6 +26233,36 @@ components:
             - account
           description: "Always `organization` on BMA. It grants no wider visibility: an environment is visible only in the
             workspace that owns it, and a machine only in the workspaces it is granted to."
+        desktop:
+          oneOf:
+            - $ref: "#/components/schemas/EnvironmentDesktop"
+            - type: "null"
+          description: Desktop defaults of the environment.
+          x-bma-extension: true
+        machine_pool_id:
+          $ref: "#/components/schemas/MachinePoolID"
+          description: The machine pool behind a cloud environment (read-only). On the legacy stack an environment is its pool, so
+            it equals the environment `id`; use it as `{machine_pool_id}` of `/v1/machine_pools/{machine_pool_id}`.
+            Absent on an environment projected from a machine (`machine`).
+          x-bma-extension: true
+        harness:
+          oneOf:
+            - $ref: "#/components/schemas/EnvironmentHarness"
+            - type: "null"
+          description: The environment's brain; omitted when it uses the platform default.
+          x-bma-extension: true
+        placement:
+          oneOf:
+            - $ref: "#/components/schemas/EnvironmentPlacement"
+            - type: "null"
+          description: The placement the environment declares; omitted when it declares none.
+          x-bma-extension: true
+        machine:
+          oneOf:
+            - $ref: "#/components/schemas/EnvironmentMachine"
+            - type: "null"
+          description: Present on an environment projected from a machine (read-only, no writes); absent on a cloud environment.
+          x-bma-extension: true
       required:
         - id
         - archived_at
@@ -26227,6 +26459,35 @@ components:
         version:
           type: number
           description: Current version of the agent, starting at 1; it grows by one with each update that changes the agent.
+        harness:
+          oneOf:
+            - $ref: "#/components/schemas/AgentHarness"
+            - type: "null"
+          description: The agent's non-default brain; omitted for the platform brain.
+          x-bma-extension: true
+        requirements:
+          oneOf:
+            - $ref: "#/components/schemas/AgentRequirements"
+            - type: "null"
+          description: The agent's hands requirements; omitted when there are none.
+          x-bma-extension: true
+        auth:
+          oneOf:
+            - $ref: "#/components/schemas/MCPServerAuth"
+            - type: "null"
+          description: Property of an entry of `mcp_servers[]`; the secret reference, never the secret.
+          x-bma-extension: true
+        harness_capabilities:
+          $ref: "#/components/schemas/InputSessionHarnessCapabilities"
+          description: Separately advertises input controls available when a NEW session explicitly overrides the default kernel
+            with embedded:dsh. This is not the current profile default or an existing session capability, and never
+            authorizes input acceptance or dispatch. A client must freeze the chosen override at creation.
+          x-bma-extension: true
+        input_capabilities:
+          $ref: "#/components/schemas/InputExecutionCapabilities"
+          description: The input controls a session of this agent's own harness accepts (only the hosted embedded:dsh accepts
+            any). Served for the current version only, not for retrieve with an earlier version or the versions list.
+          x-bma-extension: true
       required:
         - id
         - archived_at
@@ -26322,6 +26583,17 @@ components:
           description: "When set, this event was cross-posted from a subagent's thread to surface its custom tool use on the
             primary thread's stream. Empty on the thread's own events. Informational only: the server routes the
             matching `user.custom_tool_result` by `custom_tool_use_id`, so clients do not send it back."
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - input
@@ -26368,6 +26640,17 @@ components:
             - boolean
             - "null"
           description: Whether the tool execution resulted in an error.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - mcp_tool_use_id
@@ -26414,6 +26697,27 @@ components:
           description: "When set, this event was cross-posted from a subagent's thread to surface its permission request on the
             primary thread's stream. Empty on the thread's own events. Informational only: the server routes the
             matching `user.tool_confirmation` by `tool_use_id`, so clients do not send it back."
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
+        scopes:
+          type: array
+          items:
+            type: string
+            enum:
+              - once
+              - session
+          description: "Property of an `agent.tool_use` or `agent.mcp_tool_use` whose `evaluated_permission` is `ask`: the scopes
+            its `user.tool_confirmation` may name, `once` and `session`."
+          x-bma-extension: true
       required:
         - id
         - input
@@ -26442,6 +26746,28 @@ components:
           type: string
           const: agent.message
           description: Always `agent.message`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
+        user_notice:
+          type: string
+          enum:
+            - harness_context_lost
+            - harness_context_rebuilt
+            - machine_replaced
+          description: "Property of an `agent.message` the platform writes to tell the user what happened to the session's
+            runtime: `harness_context_lost` (the earlier conversation context could not be restored),
+            `harness_context_rebuilt` (the context was rebuilt from the session history) or `machine_replaced` (the
+            session's machine was replaced). Absent on the agent's own messages."
+          x-bma-extension: true
       required:
         - id
         - content
@@ -26512,6 +26838,17 @@ components:
           type: string
           const: agent.thinking
           description: Always `agent.thinking`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -26544,6 +26881,17 @@ components:
           type: string
           const: agent.thread_context_compacted
           description: Always `agent.thread_context_compacted`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -26579,6 +26927,17 @@ components:
             - string
             - "null"
           description: Name of the callable agent this message came from. Absent when received from the primary agent.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - content
@@ -26616,6 +26975,17 @@ components:
             - string
             - "null"
           description: Name of the callable agent this message was sent to. Absent when sent to the primary agent.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - content
@@ -26716,6 +27086,24 @@ components:
             - boolean
             - "null"
           description: Whether the tool execution resulted in an error.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/ToolResultFile"
+          description: Property of an `agent.tool_result` event. The session files the call created (the images of the platform
+            tool `generate_image`), so a client shows them with the call. Absent when it created none.
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -26831,6 +27219,27 @@ components:
           description: "When set, this event was cross-posted from a subagent's thread to surface its permission request on the
             primary thread's stream. Empty on the thread's own events. Informational only: the server routes the
             matching `user.tool_confirmation` or `user.tool_result` by `tool_use_id`, so clients do not send it back."
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
+        scopes:
+          type: array
+          items:
+            type: string
+            enum:
+              - once
+              - session
+          description: "Property of an `agent.tool_use` or `agent.mcp_tool_use` whose `evaluated_permission` is `ask`: the scopes
+            its `user.tool_confirmation` may name, `once` and `session`."
+          x-bma-extension: true
       required:
         - id
         - input
@@ -27216,6 +27625,10 @@ components:
         version:
           type: string
           description: The skill version the session uses (`skr_` ID), resolved when the session was created.
+        id:
+          type: string
+          description: Property of each skill reference of an agent (also the agent of a session); the same value as `skill_id`.
+          x-bma-extension: true
       required:
         - skill_id
         - type
@@ -29305,6 +29718,48 @@ components:
             - string
             - "null"
           description: The deployment whose run created the session; null for sessions created through this API.
+        model_override:
+          oneOf:
+            - $ref: "#/components/schemas/AgentModelOverride"
+            - type: "null"
+          description: The active override metadata (without the key) or null; omitted by list and by deployments that cannot read
+            overrides.
+          x-bma-extension: true
+        executor_config:
+          oneOf:
+            - $ref: "#/components/schemas/SessionExecutorConfig"
+            - type: "null"
+          description: The session's executor turn settings; omitted when it has none.
+          x-bma-extension: true
+        harness:
+          oneOf:
+            - $ref: "#/components/schemas/SessionHarness"
+            - type: "null"
+          description: The session's non-default brain with where its environment runs it; omitted for the platform brain.
+          x-bma-extension: true
+        placement:
+          oneOf:
+            - $ref: "#/components/schemas/SessionPlacement"
+            - type: "null"
+          description: Where the session's brain and hands are bound and whether each is waiting; omitted for a session created
+            without a placement.
+          x-bma-extension: true
+        forked_from:
+          $ref: "#/components/schemas/SessionForkedFrom"
+          description: Present on a session created by POST /v1/sessions/{session_id}/fork (read-only); omitted otherwise. A fork
+            copies the conversation only, never files.
+          x-bma-extension: true
+        waiting:
+          $ref: "#/components/schemas/SessionWaiting"
+          description: Present while the session's turn waits for the desktop of a machine (its status stays running). Sessions on
+            one machine run concurrently; a machine's desktop is used by one turn at a time, taken at the turn's first
+            computer use call and held until that turn ends. Omitted when the session does not wait.
+          x-bma-extension: true
+        input_capabilities:
+          $ref: "#/components/schemas/InputExecutionCapabilities"
+          description: The input controls this session's executor accepts (only the hosted embedded:dsh accepts any). Not on list
+            items.
+          x-bma-extension: true
       required:
         - id
         - agent
@@ -29441,6 +29896,17 @@ components:
           type: string
           const: session.deleted
           description: Always `session.deleted`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -29493,6 +29959,17 @@ components:
           type: string
           const: session.error
           description: Always `session.error`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - error
@@ -29798,6 +30275,66 @@ components:
           type: string
           const: session.status_idle
           description: Always `session.status_idle`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
+        turn_outcome:
+          type: string
+          enum:
+            - completed
+            - canceled
+            - failed
+          description: "Property of a `session.status_idle` event: how the turn that ended went, `completed`, `canceled`
+            (interrupted) or `failed` (it ended with an error; a `session.error` precedes the idle). BMA writes the idle
+            event of a turn without `stop_details`."
+          x-bma-extension: true
+        error_code:
+          type: string
+          description: "Property of a `session.status_idle` event that ends a turn whose final reply was cut at its output limit
+            (`stop_reason` `end_turn`): `output_limit_reached`. Absent otherwise."
+          x-bma-extension: true
+        interactions:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - tool_use_id
+              - created_at
+            properties:
+              id:
+                type: string
+                description: The ID of the permission prompt.
+              tool_use_id:
+                type: string
+                description: The tool call the prompt asks about.
+              tool_name:
+                type: string
+                description: The name of the tool called.
+              machine_id:
+                type: string
+                description: The machine the call runs on.
+              created_at:
+                type: string
+                format: date-time
+                description: When the prompt was opened.
+              expires_at:
+                type: string
+                format: date-time
+                description: When the prompt expires unanswered.
+          description: "Property of the `session.status_idle` event whose `stop_reason` is `requires_action`: the waiting
+            permission prompts, one per call in `stop_reason.event_ids` that waits for a `user.tool_confirmation`, in
+            that order. `id` is the prompt's ID, `tool_use_id` the call it asks about; `tool_name`, `machine_id` and
+            `expires_at` are present when known."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -29818,6 +30355,17 @@ components:
           type: string
           const: session.status_rescheduled
           description: Always `session.status_rescheduled`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -29836,6 +30384,17 @@ components:
           type: string
           const: session.status_running
           description: Always `session.status_running`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -29854,6 +30413,17 @@ components:
           type: string
           const: session.status_terminated
           description: Always `session.status_terminated`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -29950,6 +30520,17 @@ components:
             - string
             - "null"
           description: Identifier of the workflow run that created the thread, or `null` for any other thread.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - agent_name
@@ -29991,6 +30572,17 @@ components:
           type: string
           const: session.thread_status_idle
           description: Always `session.thread_status_idle`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - agent_name
@@ -30020,6 +30612,17 @@ components:
           type: string
           const: session.thread_status_rescheduled
           description: Always `session.thread_status_rescheduled`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - agent_name
@@ -30047,6 +30650,17 @@ components:
           type: string
           const: session.thread_status_running
           description: Always `session.thread_status_running`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - agent_name
@@ -30074,6 +30688,17 @@ components:
           type: string
           const: session.thread_status_terminated
           description: Always `session.thread_status_terminated`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - agent_name
@@ -30118,6 +30743,17 @@ components:
             - string
             - "null"
           description: The session's new title. Present only when the update changed it.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -30176,6 +30812,17 @@ components:
             - $ref: "#/components/schemas/BetaManagedAgentsBudgetLimit"
             - type: "null"
           description: The session's configured budget at the snapshot time, or null when the session has no budget.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -30238,6 +30885,17 @@ components:
           type: string
           const: span.model_request_end
           description: Always `span.model_request_end`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - is_error
@@ -30259,6 +30917,17 @@ components:
           type: string
           const: span.model_request_start
           description: Always `span.model_request_start`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -30330,6 +30999,17 @@ components:
         usage:
           $ref: "#/components/schemas/BetaManagedAgentsSpanModelUsage"
           description: Aggregate token usage for this evaluation cycle. Sums across all grader model requests within the cycle.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - explanation
@@ -30362,6 +31042,17 @@ components:
           type: string
           const: span.outcome_evaluation_ongoing
           description: Always `span.outcome_evaluation_ongoing`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - iteration
@@ -30390,6 +31081,17 @@ components:
           type: string
           const: span.outcome_evaluation_start
           description: Always `span.outcome_evaluation_start`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - iteration
@@ -30506,6 +31208,17 @@ components:
             - string
             - "null"
           description: Timestamp when this system message was processed.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - content
@@ -30752,6 +31465,17 @@ components:
             - "null"
           description: Set by the server to the subagent thread this result was routed to. Omitted when it was routed to the
             primary thread.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - custom_tool_use_id
@@ -30819,6 +31543,17 @@ components:
           type: string
           const: user.define_outcome
           description: Always `user.define_outcome`.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - description
@@ -30879,6 +31614,24 @@ components:
             - "null"
           description: If absent, interrupts every non-archived thread in a multiagent session (or the primary alone in a
             single-agent session). If present, interrupts only the named thread.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
+        interrupt_outcome:
+          type: string
+          enum:
+            - no_active_turn
+          description: "Property of a `user.interrupt` sent while no turn runs: `no_active_turn` (the interrupt had nothing to
+            stop and is processed at once). Absent when it ends a running turn."
+          x-bma-extension: true
       required:
         - id
         - type
@@ -30953,6 +31706,134 @@ components:
             - string
             - "null"
           description: Timestamp when the agent finished processing this message.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
+        resume_cursor:
+          oneOf:
+            - type: integer
+              minimum: 0
+          description: "On a `user.message` send response only: the `Last-Event-ID` to stream from to receive this message's
+            `user.message` and everything after it. It is the session's last event sequence before the send (0 for an
+            empty session, still sent), because a queued input has no event of its own until it is admitted. For an
+            idempotent replay whose input already has its event it is that event's sequence minus 1. Absent when no safe
+            cursor is known; the caller then locates the turn on the stream by `input_id`. The official send response
+            has no cursor; send first, then subscribe from this cursor."
+          x-bma-extension: true
+        input_id:
+          oneOf:
+            - type: string
+          description: The BMA input a `user.message` was accepted as.
+          x-bma-extension: true
+        delivery_mode:
+          type: string
+          enum:
+            - queued
+            - steering
+          description: How a `user.message` was delivered; absent when it was sent without one (queued). `steering` while it waits
+            for or has joined the running turn; `queued` when sent queued, or when a steering message could not join the
+            running turn, or any message was sent while a turn waits for the user (requires_action), and runs as a turn
+            of its own (then with `delivery_reason`).
+          x-bma-extension: true
+        delivery_reason:
+          type: string
+          enum:
+            - harness_no_steering
+            - turn_ended
+            - awaiting_action
+            - runtime_rejected
+            - interrupted
+          description: "On a `user.message` that runs as a turn of its own other than as sent (`delivery_mode` is then `queued`):
+            `harness_no_steering` (sent `steering`; the brain running the turn takes no message mid-turn), `turn_ended`
+            (sent `steering`; the turn ended before its next step boundary) or `awaiting_action` (sent while a turn of
+            the session waits for the user at `requires_action`, with any delivery mode: it runs after that turn; set on
+            acceptance). For expired target-only steering, `turn_ended` means the target is no longer running and
+            `runtime_rejected` means the runtime refused or cannot steer. `interrupted` (with `steering_outcome`
+            `expired`): a `user.interrupt` ended the turn before it took the steering message, so the stop covers it and
+            it starts no turn of its own."
+          x-bma-extension: true
+        steering_outcome:
+          type: string
+          enum:
+            - pending
+            - adopted
+            - expired
+          description: "On a target-only steering `user.message`: `pending` while delivery is unresolved, `adopted` after the
+            runtime acknowledges delivery to the target turn, or `expired` when it will not be delivered. Expired events
+            keep their input identity and carry `delivery_reason` (`turn_ended` or `runtime_rejected`). Any steering
+            `user.message` a `user.interrupt` ends its turn before taking also gets `expired`, with `delivery_reason`
+            `interrupted`. An idempotent POST replay returns the original acceptance with the same input ID. Read the
+            events list for the final result even if the original response or stream frame was pending."
+          x-bma-extension: true
+        steering_target_input_id:
+          type: string
+          description: "Property of a steering `user.message` sent with `steering_target_input_id`: the `input_id` of the turn it
+            targets."
+          x-bma-extension: true
+        input_controls:
+          type: object
+          properties:
+            mode:
+              type: string
+              description: The execution intent of the input.
+              enum:
+                - plan
+                - skills
+                - plan_with_skills
+                - browser
+            skills:
+              type: array
+              description: The skill revisions selected for the turn (modes `skills` and `plan_with_skills`).
+              items:
+                type: object
+                properties:
+                  skill_id:
+                    type: string
+                    description: The skill.
+                  revision_id:
+                    type: string
+                    description: The revision of the skill.
+            browser_mode:
+              type: string
+              description: "With mode `browser`: `existing_profile` uses the machine's browser profile."
+              enum:
+                - existing_profile
+          description: "Property of the `user.message` that answers a `user.controlled_message`: the input controls it was sent
+            with."
+          x-bma-extension: true
+        input_skill_receipt:
+          type: object
+          properties:
+            input_id:
+              type: string
+              description: The input of the `user.message` that opened the turn.
+            skills:
+              type: array
+              description: The skills the runtime loaded.
+              items:
+                type: object
+                properties:
+                  skill_id:
+                    type: string
+                    description: The skill.
+                  revision_id:
+                    type: string
+                    description: The revision of the skill it loaded.
+                  body_sha256:
+                    type: string
+                    description: Lowercase hex SHA-256 of the SKILL.md it read.
+          description: "Property of the `user.message` that opened a turn with selected skills: what the runtime confirmed it
+            loaded, the `input_id` of that message and, per skill, `skill_id`, `revision_id` and the SHA-256 of the
+            SKILL.md it read (`body_sha256`)."
+          x-bma-extension: true
       required:
         - id
         - content
@@ -30974,6 +31855,25 @@ components:
           type: string
           const: user.message
           description: Always `user.message`.
+        delivery_mode:
+          type: string
+          enum:
+            - queued
+            - steering
+          description: "On a `user.message` (new stack): how it joins a session whose turn is running. `queued` (the default, the
+            official behavior): it waits with `processed_at` null and runs as its own turn after the running one.
+            `steering`: it joins the running turn, which reads it at its next step boundary (after the results of its
+            current tool calls, before its next model request); it starts no turn of its own and is processed when the
+            turn takes it. One that cannot join the running turn is re-filed as queued and runs as its own turn after
+            it; its event then shows `delivery_mode` `queued` and `delivery_reason`. With no turn running it starts a
+            turn as any message. The content of a steering message is at most 40 KiB. Echoed on the event."
+          x-bma-extension: true
+        steering_target_input_id:
+          type: string
+          description: "Optional on `user.message` with `delivery_mode: steering` (new stack). Only deliver to the running turn
+            opened by this `input_id`. If that turn is no longer running, ends before taking the input, or cannot accept
+            steering, the input expires and does not start its own turn."
+          x-bma-extension: true
       required:
         - content
         - type
@@ -31016,6 +31916,36 @@ components:
             - "null"
           description: Set by the server to the subagent thread this confirmation was routed to. Omitted when it was routed to the
             primary thread.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
+        scope:
+          type: string
+          enum:
+            - once
+            - session
+          description: "Property of a `user.tool_confirmation`: the scope it was sent with, `once` or `session`."
+          x-bma-extension: true
+        responder:
+          type: string
+          enum:
+            - platform
+          description: "Property of a `user.tool_confirmation` the platform wrote: `platform`, when a session tool grant
+            (`tool_grant_id`) answered the call `allow` on the user's behalf. Absent on a client's confirmation."
+          x-bma-extension: true
+        tool_grant_id:
+          type: string
+          description: "Property of a `user.tool_confirmation` the platform wrote (`responder` `platform`): the ID of the session
+            tool grant that covered the call."
+          x-bma-extension: true
       required:
         - id
         - result
@@ -31046,6 +31976,15 @@ components:
             - string
             - "null"
           description: Optional message providing context for a 'deny' decision. Only allowed when result is 'deny'.
+        scope:
+          type: string
+          enum:
+            - once
+            - session
+          description: "Optional on a `user.tool_confirmation`: `once` (default) answers this call only; `session` with `result`
+            `allow` also grants the call's rule for the rest of the session, so later calls it covers are allowed by the
+            platform. `session` with `deny` is 400."
+          x-bma-extension: true
       required:
         - result
         - tool_use_id
@@ -31092,6 +32031,17 @@ components:
             - "null"
           description: Set by the server to the subagent thread this result was routed to. Omitted when it was routed to the
             primary thread.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - tool_use_id
@@ -31527,6 +32477,17 @@ components:
         workflow_run_id:
           type: string
           description: Identifier of the run. The same value is on all of the run's `workflow_run.*` events.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - description
@@ -31567,6 +32528,17 @@ components:
             - string
             - "null"
           description: Identifier of the run that met the error, or `null` when the error kept a run from being created.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - error
@@ -31616,6 +32588,17 @@ components:
         workflow_run_phase_id:
           type: string
           description: Identifier of the phase, as in `phases` on the run's `workflow_run.created` event.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - phase_started_id
@@ -31645,6 +32628,17 @@ components:
         workflow_run_phase_id:
           type: string
           description: Identifier of the phase, as in `phases` on the run's `workflow_run.created` event.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -31711,6 +32705,17 @@ components:
         workflow_run_id:
           type: string
           description: Identifier of the run. The same value is on all of the run's `workflow_run.*` events.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -31734,6 +32739,17 @@ components:
         workflow_run_id:
           type: string
           description: Identifier of the run. The same value is on all of the run's `workflow_run.*` events.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -31757,6 +32773,17 @@ components:
         workflow_run_id:
           type: string
           description: Identifier of the run. The same value is on all of the run's `workflow_run.*` events.
+        sequence:
+          oneOf:
+            - type: integer
+              minimum: 1
+          description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
+            (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id.
+            `Last-Event-ID: <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a
+            frame of the last sequence it saw resumes from n-1 and drops the frames it already applied by event `id`.
+            Absent on events that are not projected from a durable event (for example a stream `error`). On the
+            `user.message` send response it is the cursor to subscribe from."
+          x-bma-extension: true
       required:
         - id
         - processed_at
@@ -33741,6 +34768,7 @@ components:
         machines:
           $ref: "#/components/schemas/PlacementMachineSelector"
         prefer:
+          description: Soft preferences among the candidate machines for the brain.
           type: array
           items:
             $ref: "#/components/schemas/PlacementPreference"
@@ -33750,6 +34778,7 @@ components:
       description: Desktop defaults of an environment (`desktop`).
       properties:
         wallpaper:
+          description: The default wallpaper of the environment's new desktops; null when none is set.
           anyOf:
             - $ref: "#/components/schemas/EnvironmentWallpaper"
             - type: "null"
@@ -33761,6 +34790,7 @@ components:
         machines:
           $ref: "#/components/schemas/PlacementMachineSelector"
         prefer:
+          description: Soft preferences among the candidate machines for the hands.
           type: array
           items:
             $ref: "#/components/schemas/PlacementPreference"
@@ -33826,10 +34856,12 @@ components:
         - queued_sessions
       properties:
         session_id:
+          description: The session whose turn runs on the machine now; null when none does.
           type:
             - string
             - "null"
         queued_sessions:
+          description: How many sessions wait for the machine.
           type: integer
           minimum: 0
       additionalProperties: false
@@ -34069,6 +35101,24 @@ components:
           description: "When the file expires, as an RFC 3339 timestamp in UTC: the upload time plus `expires_in_seconds`. After
             it the bytes can no longer be downloaded; the metadata stays readable for 30 more days. null when the file
             does not expire."
+        delivered:
+          type: boolean
+          description: "On the session outputs of a list with scope_id: true when the final reply of a turn names it by its path
+            or file name and this is the version that turn left on the machine (also when its upload landed after the
+            reply; for a path the turn's machine reported nothing for, a version stored no later than the reply), false
+            otherwise. Omitted on other files and on lists without scope_id."
+          x-bma-extension: true
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          description: Lowercase hex SHA-256 of the file content, when known. Replaces the unprefixed `sha256` (removed 11-12; the
+            official FileMetadata has no digest).
+          x-bma-extension: true
+        metadata:
+          $ref: "#/components/schemas/FileLabels"
+          description: The file's labels (set with the X-Bma-File-Metadata upload header, filtered with the `metadata` list
+            parameter); `{}` when unlabeled. Replaces the unprefixed `metadata` (removed 11-12).
+          x-bma-extension: true
       required:
         - id
         - created_at
@@ -34154,8 +35204,11 @@ components:
       properties:
         plan:
           type: boolean
+          description: Whether an input may ask to plan before acting (`input_controls.mode` `plan` or `plan_with_skills`).
         selected_skills:
           type: boolean
+          description: Whether an input may give the turn selected skill revisions (`input_controls.mode` `skills` or
+            `plan_with_skills`).
     InputSessionHarnessCapabilities:
       type: object
       description: Capabilities of explicitly selectable session overrides for a new session. These do not describe the
@@ -35603,6 +36656,8 @@ components:
         - secret_id
       properties:
         type:
+          description: "The kind of credential the secret holds: `bearer`, `oauth` or `sigv4` (AWS Signature Version 4, with
+            `service` and `region`)."
           type: string
           enum:
             - bearer
@@ -36118,6 +37173,12 @@ components:
             Object type.
 
             For Models, this is always `"model"`.
+        allowed_fallback_models:
+          type: array
+          items:
+            type: string
+          description: The models a request may fall back to; always an empty list (BMA declares no fallback model).
+          x-bma-extension: true
       required:
         - id
         - capabilities
@@ -36130,8 +37191,7 @@ components:
         - max_tokens
         - retires_at
         - type
-      description: "A model the caller may use. Besides the fields below, BMA answers `allowed_fallback_models` (always an
-        empty list: no fallback model is declared)."
+      description: A model the caller may use.
     ModelLine:
       type: string
       enum:
@@ -36699,6 +37759,7 @@ components:
           items:
             type: string
         weight:
+          description: The score a candidate carrying all `labels` gets, 1 to 100.
           type: integer
           minimum: 1
           maximum: 100
@@ -36880,10 +37941,12 @@ components:
           type: string
           description: The source session.
         through_input_id:
+          description: The source turn the fork includes last (`through_input_id` of the fork request), else null.
           type:
             - string
             - "null"
         before_input_id:
+          description: The source turn the fork ends before (`before_input_id` of the fork request), else null.
           type:
             - string
             - "null"
@@ -36901,6 +37964,7 @@ components:
         - kind
       properties:
         kind:
+          description: The kind of brain, as an agent's `harness.kind`.
           type: string
           enum:
             - default
@@ -36908,6 +37972,7 @@ components:
             - acp
             - executor
         agent:
+          description: The embedded or ACP agent, or the external executor, as an agent's `harness.agent`.
           type: string
         placement:
           type: string
@@ -36975,8 +38040,10 @@ components:
             - failed
           description: "`bound`: a machine was chosen. `queued`: no candidate is available now (`reason` says why). `rebound`:
             pool hands were lost and replaced from the same pool (the user directory and session files are restored from
-            the session's home backup; processes and memory state are not). `released`: the binding ended. `failed`: no
-            binding is possible any more (see the matching `session.error`)."
+            the session's home backup; processes and memory state are not). A machine the pool's lifecycle policy
+            deleted (`reason` `machine_reclaimed`) has no backup: its files are gone, and an `agent.message` with
+            `user_notice` `machine_replaced` tells the user. `released`: the binding ended. `failed`: no binding is
+            possible any more (see the matching `session.error`)."
         machine_id:
           type:
             - string
@@ -37018,8 +38085,10 @@ components:
         `error.code` `remote_brain_not_allowed` (a platform-hosted brain is not restricted by that switch)."
       properties:
         brain:
+          description: The machine to run the brain on.
           $ref: "#/components/schemas/SessionPlacementMachine"
         hands:
+          description: The machine to run the tools on.
           $ref: "#/components/schemas/SessionPlacementMachine"
       additionalProperties: false
     SessionPlacementRole:
@@ -37076,10 +38145,12 @@ components:
         - started_at
       properties:
         reason:
+          description: "What the turn waits for; `desktop_in_use`: the desktop of `machine_id` is held by another session."
           type: string
           enum:
             - desktop_in_use
         machine_id:
+          description: The machine whose desktop the turn waits for.
           type: string
         holder_session_id:
           type:
@@ -37707,18 +38778,24 @@ components:
         - size_bytes
       properties:
         file_id:
+          description: The file (`file_…`).
           type: string
         filename:
+          description: The file name.
           type: string
         media_type:
+          description: The media type of the content, for example `image/png`.
           type: string
         size_bytes:
+          description: Size of the content in bytes.
           type: integer
           minimum: 0
         width:
+          description: Width in pixels (images only).
           type: integer
           minimum: 1
         height:
+          description: Height in pixels (images only).
           type: integer
           minimum: 1
         model:
@@ -39000,7 +40077,8 @@ x-bma-extension-fields:
         - $ref: "#/components/schemas/AgentModelOverrideInput"
         - $ref: "#/components/schemas/AgentModelOverridePatch"
         - type: "null"
-  - operation: GET /v1/sessions/{session_id}, POST /v1/sessions, POST /v1/sessions/{session_id}
+  - operation: GET /v1/sessions/{session_id}, POST /v1/sessions, POST /v1/sessions/{session_id}, POST
+      /v1/sessions/{session_id}/fork
     direction: response
     field: model_override
     description: The active override metadata (without the key) or null; omitted by list and by deployments that cannot read
@@ -39081,7 +40159,8 @@ x-bma-extension-fields:
       oneOf:
         - $ref: "#/components/schemas/SessionHarness"
         - type: "null"
-  - operation: GET /v1/sessions, GET /v1/sessions/{session_id}, POST /v1/sessions, POST /v1/sessions/{session_id}
+  - operation: GET /v1/sessions, GET /v1/sessions/{session_id}, POST /v1/sessions, POST /v1/sessions/{session_id}, POST
+      /v1/sessions/{session_id}/fork
     direction: response
     field: harness
     description: The session's non-default brain with where its environment runs it; omitted for the platform brain.
@@ -39233,6 +40312,8 @@ x-bma-extension-fields:
       /v1/sessions/{session_id}/events
     direction: response
     field: sequence
+    schemas:
+      - BetaManagedAgentsSessionEvent
     description: "Durable position of the BMA event an event is projected from. One BMA event can project to several events
       (frames) that share its `sequence`, so it is a cursor between BMA events, not a unique frame id. `Last-Event-ID:
       <n>` and the history cursor resume strictly after sequence n; a caller that must not lose a frame of the last
@@ -39246,6 +40327,8 @@ x-bma-extension-fields:
   - operation: POST /v1/sessions/{session_id}/events
     direction: response
     field: resume_cursor
+    schemas:
+      - BetaManagedAgentsUserMessageEvent
     description: "On a `user.message` send response only: the `Last-Event-ID` to stream from to receive this message's
       `user.message` and everything after it. It is the session's last event sequence before the send (0 for an empty
       session, still sent), because a queued input has no event of its own until it is admitted. For an idempotent
@@ -39260,6 +40343,8 @@ x-bma-extension-fields:
       /v1/sessions/{session_id}/events
     direction: response
     field: input_id
+    schemas:
+      - BetaManagedAgentsUserMessageEvent
     description: The BMA input a `user.message` was accepted as.
     schema:
       oneOf:
@@ -39267,6 +40352,8 @@ x-bma-extension-fields:
   - operation: POST /v1/sessions/{session_id}/events
     direction: request
     field: delivery_mode
+    schemas:
+      - BetaManagedAgentsUserMessageEventParams
     description: "On a `user.message` (new stack): how it joins a session whose turn is running. `queued` (the default, the
       official behavior): it waits with `processed_at` null and runs as its own turn after the running one. `steering`:
       it joins the running turn, which reads it at its next step boundary (after the results of its current tool calls,
@@ -39283,6 +40370,8 @@ x-bma-extension-fields:
       /v1/sessions/{session_id}/events
     direction: response
     field: delivery_mode
+    schemas:
+      - BetaManagedAgentsUserMessageEvent
     description: How a `user.message` was delivered; absent when it was sent without one (queued). `steering` while it waits
       for or has joined the running turn; `queued` when sent queued, or when a steering message could not join the
       running turn, or any message was sent while a turn waits for the user (requires_action), and runs as a turn of its
@@ -39296,6 +40385,8 @@ x-bma-extension-fields:
       /v1/sessions/{session_id}/events
     direction: response
     field: delivery_reason
+    schemas:
+      - BetaManagedAgentsUserMessageEvent
     description: "On a `user.message` that runs as a turn of its own other than as sent (`delivery_mode` is then `queued`):
       `harness_no_steering` (sent `steering`; the brain running the turn takes no message mid-turn), `turn_ended` (sent
       `steering`; the turn ended before its next step boundary) or `awaiting_action` (sent while a turn of the session
@@ -39314,6 +40405,8 @@ x-bma-extension-fields:
   - operation: POST /v1/sessions/{session_id}/events
     direction: request
     field: steering_target_input_id
+    schemas:
+      - BetaManagedAgentsUserMessageEventParams
     description: "Optional on `user.message` with `delivery_mode: steering` (new stack). Only deliver to the running turn
       opened by this `input_id`. If that turn is no longer running, ends before taking the input, or cannot accept
       steering, the input expires and does not start its own turn."
@@ -39323,6 +40416,8 @@ x-bma-extension-fields:
       /v1/sessions/{session_id}/events
     direction: response
     field: steering_outcome
+    schemas:
+      - BetaManagedAgentsUserMessageEvent
     description: "On a target-only steering `user.message`: `pending` while delivery is unresolved, `adopted` after the
       runtime acknowledges delivery to the target turn, or `expired` when it will not be delivered. Expired events keep
       their input identity and carry `delivery_reason` (`turn_ended` or `runtime_rejected`). Any steering `user.message`
@@ -39338,6 +40433,8 @@ x-bma-extension-fields:
   - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream
     direction: response
     field: turn_outcome
+    schemas:
+      - BetaManagedAgentsSessionStatusIdleEvent
     description: "Property of a `session.status_idle` event: how the turn that ended went, `completed`, `canceled`
       (interrupted) or `failed` (it ended with an error; a `session.error` precedes the idle). BMA writes the idle event
       of a turn without `stop_details`."
@@ -39350,8 +40447,240 @@ x-bma-extension-fields:
   - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream
     direction: response
     field: error_code
+    schemas:
+      - BetaManagedAgentsSessionStatusIdleEvent
     description: "Property of a `session.status_idle` event that ends a turn whose final reply was cut at its output limit
       (`stop_reason` `end_turn`): `output_limit_reached`. Absent otherwise."
+    schema:
+      type: string
+  - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream, POST
+      /v1/sessions/{session_id}/events
+    direction: response
+    field: steering_target_input_id
+    schemas:
+      - BetaManagedAgentsUserMessageEvent
+    description: "Property of a steering `user.message` sent with `steering_target_input_id`: the `input_id` of the turn it
+      targets."
+    schema:
+      type: string
+  - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream
+    direction: response
+    field: interactions
+    schemas:
+      - BetaManagedAgentsSessionStatusIdleEvent
+    description: "Property of the `session.status_idle` event whose `stop_reason` is `requires_action`: the waiting
+      permission prompts, one per call in `stop_reason.event_ids` that waits for a `user.tool_confirmation`, in that
+      order. `id` is the prompt's ID, `tool_use_id` the call it asks about; `tool_name`, `machine_id` and `expires_at`
+      are present when known."
+    schema:
+      type: array
+      items:
+        type: object
+        required:
+          - id
+          - tool_use_id
+          - created_at
+        properties:
+          id:
+            type: string
+            description: The ID of the permission prompt.
+          tool_use_id:
+            type: string
+            description: The tool call the prompt asks about.
+          tool_name:
+            type: string
+            description: The name of the tool called.
+          machine_id:
+            type: string
+            description: The machine the call runs on.
+          created_at:
+            type: string
+            format: date-time
+            description: When the prompt was opened.
+          expires_at:
+            type: string
+            format: date-time
+            description: When the prompt expires unanswered.
+  - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream, POST
+      /v1/sessions/{session_id}/events
+    direction: response
+    field: interrupt_outcome
+    schemas:
+      - BetaManagedAgentsUserInterruptEvent
+    description: "Property of a `user.interrupt` sent while no turn runs: `no_active_turn` (the interrupt had nothing to
+      stop and is processed at once). Absent when it ends a running turn."
+    schema:
+      type: string
+      enum:
+        - no_active_turn
+  - operation: POST /v1/sessions/{session_id}/events
+    direction: request
+    field: input_controls
+    schemas: []
+    description: "Required on a `user.controlled_message`: the execution intent of this one input, which never changes the
+      session. `mode` `plan` plans before acting, `skills` and `plan_with_skills` give the turn the selected skill
+      revisions (`skills`, each a `skill_id` and its `revision_id`), `browser` with `browser_mode` `existing_profile`
+      uses the machine's browser profile. The message is answered and listed as a `user.message`."
+    schema:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum:
+            - plan
+            - skills
+            - plan_with_skills
+            - browser
+        skills:
+          type: array
+          items:
+            type: object
+            properties:
+              skill_id:
+                type: string
+              revision_id:
+                type: string
+        browser_mode:
+          type: string
+          enum:
+            - existing_profile
+  - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream, POST
+      /v1/sessions/{session_id}/events
+    direction: response
+    field: input_controls
+    schemas:
+      - BetaManagedAgentsUserMessageEvent
+    description: "Property of the `user.message` that answers a `user.controlled_message`: the input controls it was sent with."
+    schema:
+      type: object
+      properties:
+        mode:
+          type: string
+          description: The execution intent of the input.
+          enum:
+            - plan
+            - skills
+            - plan_with_skills
+            - browser
+        skills:
+          type: array
+          description: The skill revisions selected for the turn (modes `skills` and `plan_with_skills`).
+          items:
+            type: object
+            properties:
+              skill_id:
+                type: string
+                description: The skill.
+              revision_id:
+                type: string
+                description: The revision of the skill.
+        browser_mode:
+          type: string
+          description: "With mode `browser`: `existing_profile` uses the machine's browser profile."
+          enum:
+            - existing_profile
+  - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream
+    direction: response
+    field: input_skill_receipt
+    schemas:
+      - BetaManagedAgentsUserMessageEvent
+    description: "Property of the `user.message` that opened a turn with selected skills: what the runtime confirmed it
+      loaded, the `input_id` of that message and, per skill, `skill_id`, `revision_id` and the SHA-256 of the SKILL.md
+      it read (`body_sha256`)."
+    schema:
+      type: object
+      properties:
+        input_id:
+          type: string
+          description: The input of the `user.message` that opened the turn.
+        skills:
+          type: array
+          description: The skills the runtime loaded.
+          items:
+            type: object
+            properties:
+              skill_id:
+                type: string
+                description: The skill.
+              revision_id:
+                type: string
+                description: The revision of the skill it loaded.
+              body_sha256:
+                type: string
+                description: Lowercase hex SHA-256 of the SKILL.md it read.
+  - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream
+    direction: response
+    field: user_notice
+    schemas:
+      - BetaManagedAgentsAgentMessageEvent
+    description: "Property of an `agent.message` the platform writes to tell the user what happened to the session's
+      runtime: `harness_context_lost` (the earlier conversation context could not be restored),
+      `harness_context_rebuilt` (the context was rebuilt from the session history) or `machine_replaced` (the session's
+      machine was replaced). Absent on the agent's own messages."
+    schema:
+      type: string
+      enum:
+        - harness_context_lost
+        - harness_context_rebuilt
+        - machine_replaced
+  - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream
+    direction: response
+    field: scopes
+    schemas:
+      - BetaManagedAgentsAgentToolUseEvent
+      - BetaManagedAgentsAgentMCPToolUseEvent
+    description: "Property of an `agent.tool_use` or `agent.mcp_tool_use` whose `evaluated_permission` is `ask`: the scopes
+      its `user.tool_confirmation` may name, `once` and `session`."
+    schema:
+      type: array
+      items:
+        type: string
+        enum:
+          - once
+          - session
+  - operation: POST /v1/sessions/{session_id}/events
+    direction: request
+    field: scope
+    schemas:
+      - BetaManagedAgentsUserToolConfirmationEventParams
+    description: "Optional on a `user.tool_confirmation`: `once` (default) answers this call only; `session` with `result`
+      `allow` also grants the call's rule for the rest of the session, so later calls it covers are allowed by the
+      platform. `session` with `deny` is 400."
+    schema:
+      type: string
+      enum:
+        - once
+        - session
+  - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream, POST
+      /v1/sessions/{session_id}/events
+    direction: response
+    field: scope
+    schemas:
+      - BetaManagedAgentsUserToolConfirmationEvent
+    description: "Property of a `user.tool_confirmation`: the scope it was sent with, `once` or `session`."
+    schema:
+      type: string
+      enum:
+        - once
+        - session
+  - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream
+    direction: response
+    field: responder
+    schemas:
+      - BetaManagedAgentsUserToolConfirmationEvent
+    description: "Property of a `user.tool_confirmation` the platform wrote: `platform`, when a session tool grant
+      (`tool_grant_id`) answered the call `allow` on the user's behalf. Absent on a client's confirmation."
+    schema:
+      type: string
+      enum:
+        - platform
+  - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream
+    direction: response
+    field: tool_grant_id
+    schemas:
+      - BetaManagedAgentsUserToolConfirmationEvent
+    description: "Property of a `user.tool_confirmation` the platform wrote (`responder` `platform`): the ID of the session
+      tool grant that covered the call."
     schema:
       type: string
   - operation: GET /v1/skills, GET /v1/skills/{skill_id}, POST /v1/skills
@@ -39450,9 +40779,61 @@ x-bma-extension-fields:
   - operation: GET /v1/sessions/{session_id}/events, GET /v1/sessions/{session_id}/events/stream
     direction: response
     field: files
+    schemas:
+      - BetaManagedAgentsAgentToolResultEvent
     description: Property of an `agent.tool_result` event. The session files the call created (the images of the platform
       tool `generate_image`), so a client shows them with the call. Absent when it created none.
     schema:
       type: array
       items:
         $ref: "#/components/schemas/ToolResultFile"
+  - operation: GET /v1/agents, GET /v1/agents/{agent_id}, POST /v1/agents, POST /v1/agents/{agent_id}, POST
+      /v1/agents/{agent_id}/archive, GET /v1/sessions, GET /v1/sessions/{session_id}, POST /v1/sessions, POST
+      /v1/sessions/{session_id}, POST /v1/sessions/{session_id}/archive
+    direction: response
+    field: id
+    schemas:
+      - BetaManagedAgentsCustomSkill
+    description: Property of each skill reference of an agent (also the agent of a session); the same value as `skill_id`.
+    schema:
+      type: string
+  - operation: GET /v1/models, GET /v1/models/{model_id}
+    direction: response
+    field: allowed_fallback_models
+    description: The models a request may fall back to; always an empty list (BMA declares no fallback model).
+    schema:
+      type: array
+      items:
+        type: string
+  - operation: GET /v1/organizations/api_keys, GET /v1/organizations/api_keys/{api_key_id}, POST /v1/organizations/api_keys,
+      POST /v1/organizations/api_keys/{api_key_id}
+    direction: response
+    field: last_used_at
+    schemas:
+      - APIKey
+    description: When the key last authenticated (at most a minute stale); null when it never has.
+    schema:
+      type:
+        - string
+        - "null"
+      format: date-time
+  - operation: GET /v1/organizations/api_keys, GET /v1/organizations/api_keys/{api_key_id}, POST /v1/organizations/api_keys,
+      POST /v1/organizations/api_keys/{api_key_id}
+    direction: response
+    field: role
+    schemas:
+      - APIKey
+    description: "`member`: a key of the workspaces in `workspace_ids`; `admin`: a key of the whole organization."
+    schema:
+      type: string
+  - operation: GET /v1/organizations/api_keys, GET /v1/organizations/api_keys/{api_key_id}, POST /v1/organizations/api_keys,
+      POST /v1/organizations/api_keys/{api_key_id}
+    direction: response
+    field: workspace_ids
+    schemas:
+      - APIKey
+    description: The workspaces (`proj_…`) a `member` key acts in; empty for an `admin` key.
+    schema:
+      type: array
+      items:
+        type: string
