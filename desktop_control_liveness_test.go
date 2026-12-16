@@ -21,6 +21,57 @@ func gateState(g *DesktopControlGate) string {
 	return g.state
 }
 
+type heartbeatNative struct {
+	controlNative
+	pulses int
+	err    error
+}
+
+func (n *heartbeatNative) InputHeartbeat(ctx context.Context) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("unbounded heartbeat")
+	}
+	n.pulses++
+	return n.err
+}
+
+func TestControlForwardsOnlyCurrentMediaHeartbeats(t *testing.T) {
+	n := &heartbeatNative{}
+	g := NewDesktopControlGate(nil, n)
+	defer g.Close()
+	ctx := context.Background()
+	grant := func() {
+		t.Helper()
+		if err := g.Grant(ctx, 1, "l", "v", time.Now().Add(20*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant()
+	if err := g.HumanInput(ctx, 1, "l", "v", 1, DesktopInputEvent{Type: "key", Keysym: 0xffe3, Down: true}); err != nil {
+		t.Fatal(err)
+	}
+	grant() // A platform renewal cannot keep the worker holding the key.
+	if err := g.Heartbeat(1, "l", "someone_else"); !errors.Is(err, ErrDesktopControl) || n.pulses != 0 {
+		t.Fatalf("invalid pulse: %v, forwarded %d", err, n.pulses)
+	}
+	if err := g.Heartbeat(1, "l", "v"); err != nil || n.pulses != 1 {
+		t.Fatalf("heartbeat: %v, forwarded %d", err, n.pulses)
+	}
+	if err := g.HumanInput(ctx, 1, "l", "v", 2, DesktopInputEvent{Type: "heartbeat"}); err != nil || n.pulses != 2 || !n.held {
+		t.Fatalf("human input heartbeat: %v, forwarded %d, held %v", err, n.pulses, n.held)
+	}
+	n.err = errors.New("worker unavailable")
+	if err := g.Heartbeat(1, "l", "v"); !errors.Is(err, n.err) {
+		t.Fatalf("worker error not propagated: %v", err)
+	}
+	if err := g.Release(ctx, 1, "l", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Heartbeat(1, "l", "v"); !errors.Is(err, ErrDesktopControl) || n.pulses != 3 {
+		t.Fatalf("late heartbeat: %v, forwarded %d", err, n.pulses)
+	}
+}
+
 // A controller whose media channel is still joining (no input, no heartbeat
 // yet) keeps the lease longer than a few seconds: a flaky network joins in
 // 5-10 s.

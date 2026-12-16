@@ -70,6 +70,13 @@ type NativeDesktopInput interface {
 	ReleaseAll(context.Context) error
 }
 
+// NativeDesktopHeartbeat is optional for input workers with their own idle
+// watchdog. Only an authenticated media heartbeat keeps held input down.
+// InputHeartbeat is serialized with input and must honor its deadline.
+type NativeDesktopHeartbeat interface {
+	InputHeartbeat(context.Context) error
+}
+
 // NativeDesktopResizer is optional. Resize fits the desktop to a viewer of
 // width x height device pixels whose devicePixelRatio × 100 is scale (0 = not
 // sent: 1×). It must return only after its native operation has ended,
@@ -698,6 +705,11 @@ func (g *DesktopControlGate) HumanInput(ctx context.Context, epoch uint64, lease
 		return ErrDesktopControl
 	}
 	if event.Type == "heartbeat" {
+		if worker, ok := g.native.(NativeDesktopHeartbeat); ok {
+			pulse, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			return worker.InputHeartbeat(pulse)
+		}
 		return nil
 	}
 	if event.Type == "resize" && !canResize {
@@ -779,18 +791,30 @@ func validateDesktopInput(e DesktopInputEvent) error {
 
 // Heartbeat proves controller liveness only; it cannot renew platform authority.
 func (g *DesktopControlGate) Heartbeat(epoch uint64, lease, identity string) error {
+	worker, forward := g.native.(NativeDesktopHeartbeat)
+	var ctx context.Context
+	if forward {
+		// Serialize the pulse with release and grant, without holding the
+		// state mutex across IPC. Recheck the lease after waiting.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := g.lock(ctx); err != nil {
+			return err
+		}
+		defer g.unlock()
+	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.closed || g.state != "human" || g.epoch != epoch || g.lease != lease || g.identity != identity || !time.Now().Before(g.until) || !time.Now().Before(g.heartbeat) {
+		g.mu.Unlock()
 		return ErrDesktopControl
 	}
 	g.heartbeat = time.Now().Add(DesktopControllerLiveness)
 	g.inputAt = time.Now()
 	g.armLocked()
-	if worker, ok := g.native.(*nativeInputProcess); ok {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		return worker.Apply(ctx, DesktopInputEvent{Type: "heartbeat"})
+	g.mu.Unlock()
+	if forward {
+		return worker.InputHeartbeat(ctx)
 	}
 	return nil
 }
