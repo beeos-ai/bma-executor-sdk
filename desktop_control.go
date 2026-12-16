@@ -26,6 +26,38 @@ const DesktopResizeTimeout = 15 * time.Second
 
 var ErrDesktopRecoveryRequired = errors.New("desktop_input_recovery_required")
 
+// ErrDesktopInputRefused means the native input confirmed that it dispatched
+// nothing for the event: it decided before any injection that the event cannot
+// reach its target (on Windows, a window of a more privileged process has the
+// focus). Unlike every other native error, the outcome is known. The gate then
+// releases the held input and keeps control: the controller may continue
+// once the target accepts input again. A native input returns it as a
+// *DesktopInputRefusal carrying the code the viewer is told.
+var ErrDesktopInputRefused = errors.New("desktop_input_refused")
+
+// DesktopInputRefusal is a confirmed refusal (ErrDesktopInputRefused) with
+// the code the viewer is told; codes are [a-z_]{1,64}.
+type DesktopInputRefusal struct{ Code string }
+
+func (r *DesktopInputRefusal) Error() string { return "desktop_input_refused: " + r.Code }
+
+func (r *DesktopInputRefusal) Is(target error) bool { return target == ErrDesktopInputRefused }
+
+// refusalCode is the viewer's code of a refusal: its own when well formed.
+func refusalCode(err error) string {
+	var r *DesktopInputRefusal
+	if errors.As(err, &r) && len(r.Code) >= 1 && len(r.Code) <= 64 {
+		ok := true
+		for _, c := range r.Code {
+			ok = ok && (c >= 'a' && c <= 'z' || c == '_')
+		}
+		if ok {
+			return r.Code
+		}
+	}
+	return "input_refused"
+}
+
 // ComputerInputRecovery is an optional trusted driver capability. Success must
 // mean all dispatched Agent actions have stopped AND that driver's held input
 // has been cleared. An observation, CLI exit, or human ReleaseAll is not proof.
@@ -36,6 +68,13 @@ type ComputerInputRecovery interface{ RecoverInput(context.Context) error }
 type NativeDesktopInput interface {
 	Apply(context.Context, DesktopInputEvent) error
 	ReleaseAll(context.Context) error
+}
+
+// NativeDesktopHeartbeat is optional for input workers with their own idle
+// watchdog. Only an authenticated media heartbeat keeps held input down.
+// InputHeartbeat is serialized with input and must honor its deadline.
+type NativeDesktopHeartbeat interface {
+	InputHeartbeat(context.Context) error
 }
 
 // NativeDesktopResizer is optional. Resize fits the desktop to a viewer of
@@ -666,6 +705,11 @@ func (g *DesktopControlGate) HumanInput(ctx context.Context, epoch uint64, lease
 		return ErrDesktopControl
 	}
 	if event.Type == "heartbeat" {
+		if worker, ok := g.native.(NativeDesktopHeartbeat); ok {
+			pulse, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			return worker.InputHeartbeat(pulse)
+		}
 		return nil
 	}
 	if event.Type == "resize" && !canResize {
@@ -688,6 +732,17 @@ func (g *DesktopControlGate) HumanInput(ctx context.Context, epoch uint64, lease
 	}
 	if event.Type == "resize" && errors.Is(err, ErrDesktopResizeUnsupported) {
 		return err
+	}
+	if event.Type != "release_all" && errors.Is(err, ErrDesktopInputRefused) && inputCtx.Err() == nil {
+		// Nothing was dispatched. Keys or buttons held from before must not
+		// stay down behind the refusal: release them, and keep control only
+		// when that release itself is confirmed.
+		if rerr := g.native.ReleaseAll(inputCtx); rerr == nil && inputCtx.Err() == nil {
+			g.mu.Lock()
+			g.held = false
+			g.mu.Unlock()
+			return err
+		}
 	}
 	if err == nil {
 		err = inputCtx.Err()
@@ -736,18 +791,30 @@ func validateDesktopInput(e DesktopInputEvent) error {
 
 // Heartbeat proves controller liveness only; it cannot renew platform authority.
 func (g *DesktopControlGate) Heartbeat(epoch uint64, lease, identity string) error {
+	worker, forward := g.native.(NativeDesktopHeartbeat)
+	var ctx context.Context
+	if forward {
+		// Serialize the pulse with release and grant, without holding the
+		// state mutex across IPC. Recheck the lease after waiting.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := g.lock(ctx); err != nil {
+			return err
+		}
+		defer g.unlock()
+	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.closed || g.state != "human" || g.epoch != epoch || g.lease != lease || g.identity != identity || !time.Now().Before(g.until) || !time.Now().Before(g.heartbeat) {
+		g.mu.Unlock()
 		return ErrDesktopControl
 	}
 	g.heartbeat = time.Now().Add(DesktopControllerLiveness)
 	g.inputAt = time.Now()
 	g.armLocked()
-	if worker, ok := g.native.(*nativeInputProcess); ok {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		return worker.Apply(ctx, DesktopInputEvent{Type: "heartbeat"})
+	g.mu.Unlock()
+	if forward {
+		return worker.InputHeartbeat(ctx)
 	}
 	return nil
 }

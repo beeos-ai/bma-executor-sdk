@@ -176,6 +176,9 @@ func (p *nativeInputProcess) Apply(ctx context.Context, e DesktopInputEvent) err
 	}
 	return nil
 }
+func (p *nativeInputProcess) InputHeartbeat(ctx context.Context) error {
+	return p.Apply(ctx, DesktopInputEvent{Type: "heartbeat"})
+}
 func (p *nativeInputProcess) ReleaseAll(ctx context.Context) error {
 	return p.Apply(ctx, DesktopInputEvent{Type: "release_all"})
 }
