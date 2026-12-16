@@ -200,6 +200,9 @@ func ScreenInputRefusal(err error) string {
 		return ""
 	case errors.Is(err, ErrDesktopResizeUnsupported):
 		return "resize_unsupported"
+	case errors.Is(err, ErrDesktopInputRefused):
+		// Confirmed not dispatched; control continues (DesktopInputRefusal).
+		return refusalCode(err)
 	case errors.Is(err, ErrDesktopInputUnknown):
 		return "input_outcome_unknown"
 	case errors.Is(err, ErrDesktopRecoveryRequired):

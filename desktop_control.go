@@ -26,6 +26,38 @@ const DesktopResizeTimeout = 15 * time.Second
 
 var ErrDesktopRecoveryRequired = errors.New("desktop_input_recovery_required")
 
+// ErrDesktopInputRefused means the native input confirmed that it dispatched
+// nothing for the event: it decided before any injection that the event cannot
+// reach its target (on Windows, a window of a more privileged process has the
+// focus). Unlike every other native error, the outcome is known. The gate then
+// releases the held input and keeps control: the controller may continue
+// once the target accepts input again. A native input returns it as a
+// *DesktopInputRefusal carrying the code the viewer is told.
+var ErrDesktopInputRefused = errors.New("desktop_input_refused")
+
+// DesktopInputRefusal is a confirmed refusal (ErrDesktopInputRefused) with
+// the code the viewer is told; codes are [a-z_]{1,64}.
+type DesktopInputRefusal struct{ Code string }
+
+func (r *DesktopInputRefusal) Error() string { return "desktop_input_refused: " + r.Code }
+
+func (r *DesktopInputRefusal) Is(target error) bool { return target == ErrDesktopInputRefused }
+
+// refusalCode is the viewer's code of a refusal: its own when well formed.
+func refusalCode(err error) string {
+	var r *DesktopInputRefusal
+	if errors.As(err, &r) && len(r.Code) >= 1 && len(r.Code) <= 64 {
+		ok := true
+		for _, c := range r.Code {
+			ok = ok && (c >= 'a' && c <= 'z' || c == '_')
+		}
+		if ok {
+			return r.Code
+		}
+	}
+	return "input_refused"
+}
+
 // ComputerInputRecovery is an optional trusted driver capability. Success must
 // mean all dispatched Agent actions have stopped AND that driver's held input
 // has been cleared. An observation, CLI exit, or human ReleaseAll is not proof.
@@ -688,6 +720,17 @@ func (g *DesktopControlGate) HumanInput(ctx context.Context, epoch uint64, lease
 	}
 	if event.Type == "resize" && errors.Is(err, ErrDesktopResizeUnsupported) {
 		return err
+	}
+	if event.Type != "release_all" && errors.Is(err, ErrDesktopInputRefused) && inputCtx.Err() == nil {
+		// Nothing was dispatched. Keys or buttons held from before must not
+		// stay down behind the refusal: release them, and keep control only
+		// when that release itself is confirmed.
+		if rerr := g.native.ReleaseAll(inputCtx); rerr == nil && inputCtx.Err() == nil {
+			g.mu.Lock()
+			g.held = false
+			g.mu.Unlock()
+			return err
+		}
 	}
 	if err == nil {
 		err = inputCtx.Err()
