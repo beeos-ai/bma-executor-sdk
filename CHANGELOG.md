@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- bma: the CLI's contract snapshot is beeos-managed-agents a597834f4, which declares BMA's own members of the official objects in its schemas; `bma sessions events send` gains `--input-controls` and `--scope`. The executor protocol is unchanged.
+
 ## 1.43.0
 
 - Go: `RunAs.Cgroup` (Linux) is an open cgroup v2 directory every workload starts in (`CLONE_INTO_CGROUP`): bash, processes, PTY terminals, stdio MCP servers, brains and ACP agents run as the workload user. The executor can then limit the workloads' memory apart from itself, so a workload that fills the machine is OOM-killed in its own cgroup instead of starving the executor until it stops answering. Nil keeps the executor's cgroup, as before. TypeScript and Python are unchanged.
