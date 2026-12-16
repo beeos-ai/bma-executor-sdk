@@ -396,3 +396,62 @@ jobs:
           npx tsc -p tsconfig.test.json
           node --test --test-name-pattern='local socket|npipe' build-test/test/executor.test.js
           node --test build-test/test/interop-go-unix.test.js build-test/test/interop-python.test.js
+
+  rust:
+    name: "Rust (${{ matrix.toolchain }})"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # rust-version of rust/Cargo.toml, then the newest stable.
+        toolchain: ["1.85", stable]
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Generated types and method table are up to date
+        run: |
+          uv run --no-project --with pyyaml python tools/rsgen.py
+          git status --porcelain rust
+          test -z "$(git status --porcelain rust)"
+
+      - name: Set up Rust ${{ matrix.toolchain }}
+        run: |
+          rustup toolchain install "${{ matrix.toolchain }}" --profile minimal --component rustfmt,clippy
+          rustup default "${{ matrix.toolchain }}"
+
+      # Dev-dependencies (the mock server) need a newer Rust than the crate itself.
+      - name: Builds with the minimum Rust
+        if: matrix.toolchain != 'stable'
+        working-directory: rust
+        run: cargo check --locked
+
+      - name: Format
+        working-directory: rust
+        run: cargo fmt --check
+
+      - name: Clippy
+        if: matrix.toolchain == 'stable'
+        working-directory: rust
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests (unit, scripted harness, doc examples)
+        if: matrix.toolchain == 'stable'
+        working-directory: rust
+        run: cargo test --locked
+
+      - name: Docs
+        if: matrix.toolchain == 'stable'
+        working-directory: rust
+        run: cargo doc --locked --no-deps
+
+      - name: Package
+        if: matrix.toolchain == 'stable'
+        working-directory: rust
+        run: cargo package --locked --no-verify

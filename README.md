@@ -4,7 +4,7 @@ Connect your machine (hands) or your own agent (brain) to BMA — the executor, 
 
 [`bma-sdk`](https://github.com/beeos-ai/bma-sdk) drives and uses agents (REST / façade client); `bma-executor-sdk` connects hands or brains to BMA.
 
-Go, TypeScript and Python SDKs for the BMA (BeeOS Managed Agents) Executor
+Go, TypeScript, Python and Rust SDKs for the BMA (BeeOS Managed Agents) Executor
 Protocol `bma.executor.v1.1`, with protocol types generated from the contract in
 [`contracts/bma/executor`](contracts/bma/executor) and handwritten runtimes.
 bmad is built on the Go SDK, and the BMA server speaks the same contract.
@@ -18,6 +18,7 @@ bmad is built on the Go SDK, and the BMA server speaks the same contract.
 | Go | [![Go Reference](https://pkg.go.dev/badge/github.com/beeos-ai/bma-executor-sdk.svg)](https://pkg.go.dev/github.com/beeos-ai/bma-executor-sdk) `github.com/beeos-ai/bma-executor-sdk` (package `bmaexecutor`, this directory) | `go get github.com/beeos-ai/bma-executor-sdk@v1.0.2` |
 | TypeScript | [![npm](https://img.shields.io/npm/v/@beeos-ai/bma-executor-sdk.svg)](https://www.npmjs.com/package/@beeos-ai/bma-executor-sdk) [`@beeos-ai/bma-executor-sdk`](typescript) | `npm install @beeos-ai/bma-executor-sdk@1.0.2` |
 | Python | [![PyPI](https://img.shields.io/pypi/v/bma-executor-sdk.svg)](https://pypi.org/project/bma-executor-sdk/) [`bma-executor-sdk`](python) (`bma_executor_sdk`) | `pip install bma-executor-sdk==1.0.2` |
+| Rust | [`bma-executor-sdk`](rust) (executor end) | `cargo add bma-executor-sdk` |
 
 | | |
 | --- | --- |
@@ -33,7 +34,7 @@ bmad is built on the Go SDK, and the BMA server speaks the same contract.
 | Drive an executor (be the harness / local brain) | [Local connection and auth](docs/executor/local-connection.md) and `Harness` below and in the [TypeScript](typescript/README.md) and [Python](python/README.md) READMEs |
 | Connect a full local agent (turns in, agent events out) | [Agent capability](docs/executor/agent-capability.md) |
 
-The rest of this README is the Go module; see [`typescript/README.md`](typescript/README.md) and [`python/README.md`](python/README.md) for the other languages.
+The rest of this README is the Go module; see [`typescript/README.md`](typescript/README.md), [`python/README.md`](python/README.md) and [`rust/README.md`](rust/README.md) for the other languages.
 
 ## Connect your computer (`bma`)
 

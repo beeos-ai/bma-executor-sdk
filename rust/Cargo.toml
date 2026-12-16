@@ -1,0 +1,28 @@
+[package]
+name = "bma-executor-sdk"
+version = "1.43.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Rust SDK of the BMA executor protocol: connect a machine or an agent to BMA"
+license = "Apache-2.0"
+repository = "https://github.com/beeos-ai/bma-executor-sdk"
+documentation = "https://docs.rs/bma-executor-sdk"
+readme = "README.md"
+keywords = ["bma", "agents", "executor", "json-rpc", "websocket"]
+categories = ["api-bindings", "asynchronous"]
+include = ["src/**", "examples/**", "README.md"]
+
+[dependencies]
+fastrand = "2"
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+reqwest = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "signal"] }
