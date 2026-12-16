@@ -185,12 +185,6 @@ paths:
                     environment's candidates when a session is created. A constraint, never a location. Omitted keeps
                     the current value on update, null clears it; a change creates a new agent version.
                   x-bma-extension: true
-                auth:
-                  oneOf:
-                    - $ref: "#/components/schemas/MCPServerAuth"
-                    - type: "null"
-                  description: Property of an entry of `mcp_servers[]`. The project secret the MCP server authenticates with.
-                  x-bma-extension: true
               required:
                 - model
                 - name
@@ -900,12 +894,6 @@ paths:
                   description: What the agent requires of its hands machine (`hands.os`, `hands.capabilities`), checked against the
                     environment's candidates when a session is created. A constraint, never a location. Omitted keeps
                     the current value on update, null clears it; a change creates a new agent version.
-                  x-bma-extension: true
-                auth:
-                  oneOf:
-                    - $ref: "#/components/schemas/MCPServerAuth"
-                    - type: "null"
-                  description: Property of an entry of `mcp_servers[]`. The project secret the MCP server authenticates with.
                   x-bma-extension: true
             example:
               version: 1
@@ -26471,12 +26459,6 @@ components:
             - type: "null"
           description: The agent's hands requirements; omitted when there are none.
           x-bma-extension: true
-        auth:
-          oneOf:
-            - $ref: "#/components/schemas/MCPServerAuth"
-            - type: "null"
-          description: Property of an entry of `mcp_servers[]`; the secret reference, never the secret.
-          x-bma-extension: true
         harness_capabilities:
           $ref: "#/components/schemas/InputSessionHarnessCapabilities"
           description: Separately advertises input controls available when a NEW session explicitly overrides the default kernel
@@ -28355,6 +28337,12 @@ components:
         url:
           type: string
           description: The MCP server's URL.
+        auth:
+          oneOf:
+            - $ref: "#/components/schemas/MCPServerAuth"
+            - type: "null"
+          description: Property of an entry of `mcp_servers[]`; the secret reference, never the secret.
+          x-bma-extension: true
       required:
         - name
         - type
@@ -31419,6 +31407,12 @@ components:
         url:
           type: string
           description: Endpoint URL for the MCP server.
+        auth:
+          oneOf:
+            - $ref: "#/components/schemas/MCPServerAuth"
+            - type: "null"
+          description: Property of an entry of `mcp_servers[]`. The project secret the MCP server authenticates with.
+          x-bma-extension: true
       required:
         - name
         - type
@@ -40295,6 +40289,8 @@ x-bma-extension-fields:
   - operation: POST /v1/agents, POST /v1/agents/{agent_id}
     direction: request
     field: auth
+    schemas:
+      - BetaManagedAgentsURLMCPServerParams
     description: Property of an entry of `mcp_servers[]`. The project secret the MCP server authenticates with.
     schema:
       oneOf:
@@ -40303,6 +40299,8 @@ x-bma-extension-fields:
   - operation: GET /v1/agents, GET /v1/agents/{agent_id}, POST /v1/agents, POST /v1/agents/{agent_id}
     direction: response
     field: auth
+    schemas:
+      - BetaManagedAgentsMCPServerURLDefinition
     description: Property of an entry of `mcp_servers[]`; the secret reference, never the secret.
     schema:
       oneOf:

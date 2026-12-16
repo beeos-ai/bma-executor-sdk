@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- bma: the CLI's contract snapshot is beeos-managed-agents c0f7dfd72, which declares BMA's own members of the official objects in its schemas; `bma sessions events send` gains `--input-controls` and `--scope`. The executor protocol is unchanged.
+- bma: the CLI's contract snapshot is beeos-managed-agents a597834f4, which declares BMA's own members of the official objects in its schemas; `bma sessions events send` gains `--input-controls` and `--scope`. The executor protocol is unchanged.
 
 ## 1.43.0
 
