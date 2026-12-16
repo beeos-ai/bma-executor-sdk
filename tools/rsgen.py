@@ -3,7 +3,7 @@
 
 Input: the contract snapshot contracts/bma/executor (schemas/*.json and
 executor.openrpc.yaml). The type rules are those of bma-sdk's
-tools/sdkgen/rsgen.py (the type part of this file is the same code):
+tools/sdkgen/rsgen.py, without its response-only `extra` map:
 - an object with properties is a struct; a property that is not required, or
   is nullable, is an Option;
 - a string enum is an open enum with an Other(String) variant;
