@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every SDK version must be the same: typescript/package.json (and its lock),
+# Every SDK version must be the same: rust/Cargo.toml (and its lock), typescript/package.json (and its lock),
 # python/pyproject.toml and, when given, the release tag vX.Y.Z (the Go
 # module version is the tag itself). No source file repeats the version.
 #   tools/check_versions.sh [vX.Y.Z]
@@ -9,6 +9,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 declare -A found
 found[typescript/package.json]="$(node -p "require('./typescript/package.json').version")"
 found[typescript/package-lock.json]="$(node -p "require('./typescript/package-lock.json').version")"
+found[rust/Cargo.toml]="$(python3 -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["package"]["version"])')"
+found[rust/Cargo.lock]="$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("rust/Cargo.lock", "rb"))["package"] if p["name"] == "bma-executor-sdk"))')"
 found[python/pyproject.toml]="$(python3 -c 'import tomllib; print(tomllib.load(open("python/pyproject.toml", "rb"))["project"]["version"])')"
 want="${1:-}"; want="${want#v}"
 [ -n "$want" ] || want="${found[typescript/package.json]}"
