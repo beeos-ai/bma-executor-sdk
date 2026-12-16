@@ -1,7 +1,7 @@
 name: Release
 
-# One tag vX.Y.Z releases all three SDKs at the same version: the Go module
-# comes from the tag itself, npm and PyPI are published below.
+# One tag vX.Y.Z releases all four SDKs at the same version: the Go module
+# comes from the tag itself, npm, PyPI and crates.io are published below.
 # Versions never carry a pre-release suffix (beeos-versioning): only plain
 # vX.Y.Z tags trigger a release, and check_versions.sh rejects anything else
 # (including the workflow_dispatch tag input).
@@ -20,7 +20,7 @@ on:
       publish:
         description: Which registry to publish to
         type: choice
-        options: [all, npm, pypi]
+        options: [all, npm, pypi, crates]
         default: all
 
 permissions:
@@ -169,6 +169,35 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: python/dist/
+
+  crates:
+    if: github.event_name == 'push' || inputs.publish == 'all' || inputs.publish == 'crates'
+    name: Publish bma-executor-sdk to crates.io
+    needs: [checks, verify]
+    runs-on: ubuntu-latest
+    environment:
+      name: releases
+      url: https://crates.io/crates/bma-executor-sdk
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      # Authentication uses the CARGO_REGISTRY_TOKEN secret of the releases
+      # environment (a crates.io token scoped to publish-update of this crate).
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish --locked
 
   bma:
     # The bma command (cmd/bma): per-platform archives, the manifest and
