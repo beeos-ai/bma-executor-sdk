@@ -92,7 +92,7 @@ type ScreenLivePipe struct {
 	writer       io.WriteCloser
 	writeMu      sync.Mutex
 	mu           sync.Mutex
-	pending      map[string]chan bool
+	pending      map[string]chan screenLiveReply
 	done         chan struct{}
 	once         sync.Once
 	sequence     uint64
@@ -107,9 +107,30 @@ type screenPipeInput struct {
 	Message DesktopInputMessage `json:"message"`
 }
 
+// screenLiveReply is a screen_live_result line. Reason is the host's code for
+// a refusal (screen_locked, display_asleep, screen_permission_denied,
+// stale_generation, publish_failed... an open set); empty when ok or when an
+// older host sent none.
+type screenLiveReply struct {
+	Type   string `json:"type"`
+	ID     string `json:"id"`
+	OK     bool   `json:"ok"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// screenHostRejected is the refusal of a command the host answered not ok:
+// the message stays screen_host_rejected and the host's reason, when it gave
+// one, is the JSON-RPC data.reason the platform reads.
+func screenHostRejected(reason string) error {
+	if reason == "" {
+		return errors.New("screen_host_rejected")
+	}
+	return NewReasonError(CodeInternalError, reason, "screen_host_rejected")
+}
+
 func NewScreenLivePipe(reader io.Reader, writer io.WriteCloser) *ScreenLivePipe {
 	inputCtx, cancel := context.WithCancel(context.Background())
-	p := &ScreenLivePipe{writer: writer, pending: map[string]chan bool{}, done: make(chan struct{}),
+	p := &ScreenLivePipe{writer: writer, pending: map[string]chan screenLiveReply{}, done: make(chan struct{}),
 		parentDone: make(chan struct{}), slots: make(chan struct{}, 32), inputCancel: cancel}
 	inputs, heartbeats := make(chan screenPipeInput, 32), make(chan screenPipeInput, 32)
 	var workers sync.WaitGroup
@@ -136,11 +157,7 @@ func NewScreenLivePipe(reader io.Reader, writer io.WriteCloser) *ScreenLivePipe 
 				}
 				continue
 			}
-			var reply struct {
-				Type string `json:"type"`
-				ID   string `json:"id"`
-				OK   bool   `json:"ok"`
-			}
+			var reply screenLiveReply
 			if json.Unmarshal(scanner.Bytes(), &reply) != nil || reply.Type != "screen_live_result" {
 				continue
 			}
@@ -149,7 +166,7 @@ func NewScreenLivePipe(reader io.Reader, writer io.WriteCloser) *ScreenLivePipe 
 			p.mu.Unlock()
 			if ch != nil {
 				select {
-				case ch <- reply.OK:
+				case ch <- reply:
 				default:
 				}
 			}
@@ -291,7 +308,7 @@ func (p *ScreenLivePipe) Call(ctx context.Context, command ScreenLiveCommand) (S
 		}
 		p.sequence++
 		id := fmt.Sprint(p.sequence)
-		ch := make(chan bool, 1)
+		ch := make(chan screenLiveReply, 1)
 		p.mu.Lock()
 		p.pending[id] = ch
 		p.mu.Unlock()
@@ -324,9 +341,9 @@ func (p *ScreenLivePipe) Call(ctx context.Context, command ScreenLiveCommand) (S
 			return
 		}
 		select {
-		case ok := <-ch:
-			if !ok {
-				result <- errors.New("screen_host_rejected")
+		case reply := <-ch:
+			if !reply.OK {
+				result <- screenHostRejected(reply.Reason)
 			} else {
 				result <- nil
 			}

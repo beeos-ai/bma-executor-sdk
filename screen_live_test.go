@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"time"
 )
@@ -86,6 +87,44 @@ func TestScreenLiveParentAcknowledgesPublication(t *testing.T) {
 	case <-p.Done():
 	case <-ctx.Done():
 		t.Fatal("lost parent not detected")
+	}
+}
+
+func TestScreenLiveRejectionCarriesHostReason(t *testing.T) {
+	for _, tc := range []struct{ reason, want string }{{"screen_locked", "screen_locked"}, {"", ""}} {
+		requestReader, requestWriter := io.Pipe()
+		replyReader, replyWriter := io.Pipe()
+		p := NewScreenLivePipe(replyReader, requestWriter)
+		go func() {
+			var row struct {
+				ID string `json:"id"`
+			}
+			_ = json.NewDecoder(requestReader).Decode(&row)
+			reply := map[string]any{"type": "screen_live_result", "id": row.ID, "ok": false}
+			if tc.reason != "" {
+				reply["reason"] = tc.reason
+			}
+			_ = json.NewEncoder(replyWriter).Encode(reply)
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_, err := p.Call(ctx, ScreenLiveCommand{Type: "screen_live_start"})
+		cancel()
+		if err == nil || !strings.HasSuffix(err.Error(), "screen_host_rejected") {
+			t.Fatalf("reason %q: %v", tc.reason, err)
+		}
+		var rpc *RPCError
+		got := ""
+		if errors.As(err, &rpc) {
+			if rpc.Code != CodeInternalError || rpc.Message != "screen_host_rejected" || rpc.Data == nil {
+				t.Fatalf("reason %q: %+v", tc.reason, rpc)
+			}
+			got = rpc.Data.Reason
+		}
+		if got != tc.want {
+			t.Fatalf("reason %q: data.reason %q", tc.reason, got)
+		}
+		_ = replyWriter.Close()
+		_ = requestReader.Close()
 	}
 }
 
