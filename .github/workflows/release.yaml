@@ -70,7 +70,7 @@ jobs:
             exit 0
           fi
           echo "present=false" >> "$GITHUB_OUTPUT"
-          message="BMA_CONTRACT_READ_TOKEN is not set: the contract snapshot was NOT checked against beeos-ai/beeos-managed-agents main (tools/check_contract.py --regenerate). Run it locally against a BMA checkout and record the result in the release PR; set the secret (contents: read on that repository)."
+          message="BMA_CONTRACT_READ_TOKEN is not set: the contract snapshot was NOT checked against beeos-ai/bma main (tools/check_contract.py --regenerate). Run it locally against a BMA checkout and record the result in the release PR; set the secret (contents: read on that repository)."
           if [ "$CONTRACT_GATE_WITHOUT_TOKEN" = "fail" ]; then
             echo "::error::$message"
             exit 1
@@ -83,7 +83,7 @@ jobs:
         if: steps.bma-token.outputs.present == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: beeos-ai/beeos-managed-agents
+          repository: beeos-ai/bma
           token: ${{ secrets.BMA_CONTRACT_READ_TOKEN }}
           path: .bma
           fetch-depth: 0
