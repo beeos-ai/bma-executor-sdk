@@ -1950,10 +1950,12 @@ func (c *Client) justResumed() bool {
 
 func (c *Client) reconnect() {
 	attemptCtx, cancelAttempt := context.WithCancel(c.rootCtx)
-	if c.justResumed() {
-		attemptCtx, cancelAttempt = context.WithTimeout(c.rootCtx, resumeAttemptTimeout)
-	}
 	defer cancelAttempt()
+	if c.justResumed() {
+		bounded, cancel := context.WithTimeout(attemptCtx, resumeAttemptTimeout)
+		defer cancel()
+		attemptCtx = bounded
+	}
 	c.mu.Lock()
 	stopped := c.stopped
 	if !stopped {
