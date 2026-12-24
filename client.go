@@ -63,6 +63,13 @@ const (
 	// for a suspend, well above any clock adjustment.
 	suspendCheckInterval = 500 * time.Millisecond
 	minSuspend           = 2 * time.Second
+	// A laptop woken only briefly (a macOS dark wake lasts seconds) can sleep
+	// again before a doubling backoff finds the network back. For
+	// resumeWindow after a resume, reconnects therefore wait at most
+	// resumeRetryMax and one attempt takes at most resumeAttemptTimeout.
+	resumeWindow         = 30 * time.Second
+	resumeRetryMax       = 500 * time.Millisecond
+	resumeAttemptTimeout = 5 * time.Second
 
 	// Artifact upload (v1.1 §6.5).
 	headerSessionID = "X-BMA-Session-ID"
@@ -192,6 +199,10 @@ type Options struct {
 	// to 60s.
 	ReconnectMaxDelay time.Duration
 	Random            func() float64
+	// OnHostResumed, when set, is called each time the client notices that
+	// the host was suspended and runs again, before it reconnects. It must
+	// not block.
+	OnHostResumed func()
 	// ToolResultRetryAttempts is the total number of attempts for tool.result,
 	// session.ready and session.ended, including the first. It defaults to 5;
 	// set it to 1 to disable retries.
@@ -317,6 +328,10 @@ type Client struct {
 	// one start without a backoff (the host just resumed).
 	reconnectTimer *time.Timer
 	reconnectNow   bool
+	// resumedAt is when the host last resumed; cancelAttempt ends the
+	// reconnect attempt in progress (nil when there is none).
+	resumedAt     time.Time
+	cancelAttempt context.CancelFunc
 	// refusedStreak counts registrations refused in a row; stableConn is the
 	// connection that stayed registered for one heartbeat interval, and
 	// stable is closed and replaced whenever a connection becomes stable.
@@ -1878,8 +1893,8 @@ func (c *Client) suspendLoop() {
 
 // resumed reconnects at once after a suspend: the registered connection is
 // dropped as dead (the platform has long since stopped hearing from it) and
-// the reconnect starts without a backoff. A registration in progress is left
-// to finish or fail on its own.
+// the reconnect starts without a backoff. A reconnect attempt the host was
+// suspended with is ended too: it waits on a connection that is dead.
 func (c *Client) resumed(suspended time.Duration) {
 	c.mu.Lock()
 	if c.stopped {
@@ -1887,10 +1902,14 @@ func (c *Client) resumed(suspended time.Duration) {
 		return
 	}
 	c.reconnectAttempts = 0
-	conn, state, timer := c.conn, c.state, c.reconnectTimer
+	c.resumedAt = time.Now()
+	conn, state, timer, cancelAttempt := c.conn, c.state, c.reconnectTimer, c.cancelAttempt
 	registered := conn != nil && (state == ConnectionStateReady || state == ConnectionStateDraining)
-	c.reconnectNow = registered
+	c.reconnectNow = registered || cancelAttempt != nil
 	c.mu.Unlock()
+	if c.options.OnHostResumed != nil {
+		c.options.OnHostResumed()
+	}
 	c.log(LogInfo, fmt.Sprintf("host resumed after about %s suspended; reconnecting now", suspended.Round(time.Second)), nil)
 	switch {
 	case registered:
@@ -1898,13 +1917,15 @@ func (c *Client) resumed(suspended time.Duration) {
 		// connection; the connection counts as lost right away.
 		go func() { _ = conn.conn.Close(1001, "host resumed from suspend") }()
 		c.disconnected(conn, errResumedFromSuspend)
+	case cancelAttempt != nil:
+		cancelAttempt()
 	case conn == nil && timer != nil && timer.Stop():
 		go c.reconnect()
 	}
 }
 
 // reconnectDelay is the exponential backoff for attempt, capped at
-// ReconnectMaxDelay, with 50–100% jitter.
+// ReconnectMaxDelay (resumeRetryMax just after a resume), with 50–100% jitter.
 func (c *Client) reconnectDelay(attempt int) time.Duration {
 	shift := attempt
 	if shift > 6 {
@@ -1914,23 +1935,55 @@ func (c *Client) reconnectDelay(attempt int) time.Duration {
 	if delay > float64(c.options.ReconnectMaxDelay) {
 		delay = float64(c.options.ReconnectMaxDelay)
 	}
+	if c.justResumed() {
+		delay = min(delay, float64(resumeRetryMax))
+	}
 	return time.Duration(delay * (0.5 + c.options.Random()*0.5))
 }
 
+// justResumed reports whether the host resumed within resumeWindow.
+func (c *Client) justResumed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.resumedAt.IsZero() && time.Since(c.resumedAt) < resumeWindow
+}
+
 func (c *Client) reconnect() {
+	attemptCtx, cancelAttempt := context.WithCancel(c.rootCtx)
+	defer cancelAttempt()
+	if c.justResumed() {
+		bounded, cancel := context.WithTimeout(attemptCtx, resumeAttemptTimeout)
+		defer cancel()
+		attemptCtx = bounded
+	}
 	c.mu.Lock()
 	stopped := c.stopped
+	if !stopped {
+		c.cancelAttempt = cancelAttempt
+	}
 	c.mu.Unlock()
 	if stopped {
 		return
 	}
+	err := c.attemptReconnect(attemptCtx)
+	c.mu.Lock()
+	c.cancelAttempt = nil
+	c.mu.Unlock()
+	if err != nil {
+		c.scheduleReconnect(err)
+	}
+}
+
+// attemptReconnect makes one attempt. It answers the failure to retry after,
+// or nil when the client registered or ended.
+func (c *Client) attemptReconnect(ctx context.Context) error {
 	// Each attempt dials afresh: after a network cut the pooled connection
 	// (HTTP/2 multiplexes every request on one) is dead, and a timed-out
 	// request does not close it.
 	c.httpClient.CloseIdleConnections()
 	// Bounded: after a network cut the request can land on a dead pooled
 	// connection and, with http.DefaultClient (no timeout), never return.
-	tokenCtx, cancel := context.WithTimeout(c.rootCtx, c.options.RequestTimeout)
+	tokenCtx, cancel := context.WithTimeout(ctx, c.options.RequestTimeout)
 	token, err := c.fetchToken(tokenCtx)
 	cancel()
 	if errors.Is(err, ErrCredentialRejected) {
@@ -1938,23 +1991,23 @@ func (c *Client) reconnect() {
 		// Actions runner and Buildkite agent stop on 401/403 too).
 		c.log(LogError, "executor credential rejected; not reconnecting", err)
 		c.finish(err, 1000, "credential rejected")
-		return
+		return nil
 	}
 	if err != nil {
 		c.log(LogWarn, "executor reconnect token request failed", err)
-		c.scheduleReconnect(err)
-		return
+		return err
 	}
-	if err := c.connect(c.rootCtx, token); err != nil {
+	if err := c.connect(ctx, token); err != nil {
 		if c.finishOnTerminalClose(err) {
-			return
+			return nil
 		}
 		if refusedRegistration(err) && c.countRefusedRegistration(err) {
-			return
+			return nil
 		}
 		c.log(LogWarn, "executor reconnect failed", err)
-		c.scheduleReconnect(err)
+		return err
 	}
+	return nil
 }
 
 func (c *Client) dropConnection(conn *connection) {
@@ -1963,7 +2016,8 @@ func (c *Client) dropConnection(conn *connection) {
 		c.conn = nil
 	}
 	c.mu.Unlock()
-	_ = conn.conn.Close(1011, "registration failed")
+	// Close can wait seconds for the close handshake of a dead connection.
+	go func() { _ = conn.conn.Close(1011, "registration failed") }()
 }
 
 func (c *Client) failPending(err error) {

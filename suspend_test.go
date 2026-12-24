@@ -3,6 +3,7 @@ package bmaexecutor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -137,5 +138,85 @@ func TestClientRetriesAtOnceWhenTheHostResumesDuringABackoff(t *testing.T) {
 		}
 	case <-time.After(8 * time.Second):
 		t.Fatal("client slept out its backoff after the resume")
+	}
+}
+
+// After a resume the network is often not back yet: failed attempts are
+// retried quickly instead of on the doubling backoff, and the executor is told.
+func TestClientRetriesQuicklyWhileTheNetworkReturnsAfterAResume(t *testing.T) {
+	s, server := startSuspendServer(t)
+	var offline atomic.Bool
+	var failed atomic.Int32
+	resumes := make(chan struct{}, 4)
+	client := newTestClient(t, server.URL, func(o *Options) {
+		o.ReconnectBaseDelay = 20 * time.Second
+		o.ReconnectMaxDelay = 20 * time.Second
+		o.OnHostResumed = func() { resumes <- struct{}{} }
+		dial := WebSocketDialer(http.DefaultClient)
+		o.Dial = func(ctx context.Context, token ExecutorTokenResponse, protocol string, target ChannelTarget) (Conn, error) {
+			if offline.Load() {
+				failed.Add(1)
+				return nil, errors.New("network is down")
+			}
+			return dial(ctx, token, protocol, target)
+		}
+	})
+	skew := skewableWallClock(client)
+	startTestClient(t, client)
+	<-s.registered
+	time.Sleep(suspendCheckInterval) // the client has read the clocks once
+
+	offline.Store(true)
+	skew.Store(int64(10 * time.Minute))
+	select {
+	case <-resumes:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnHostResumed was not called")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for failed.Load() < 3 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d attempts in 5s after the resume, want at least 3", failed.Load())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	offline.Store(false)
+	select {
+	case <-s.registered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client did not register soon after the network returned")
+	}
+}
+
+// A reconnect attempt the host was suspended with hangs on a dead connection:
+// the resume ends it and tries again.
+func TestClientEndsAHungAttemptWhenTheHostResumes(t *testing.T) {
+	s, server := startSuspendServer(t)
+	s.closeFirst.Store(true)
+	hung := make(chan struct{}, 1)
+	var dials atomic.Int32
+	client := newTestClient(t, server.URL, func(o *Options) {
+		o.ReconnectBaseDelay = 10 * time.Millisecond
+		dial := WebSocketDialer(http.DefaultClient)
+		o.Dial = func(ctx context.Context, token ExecutorTokenResponse, protocol string, target ChannelTarget) (Conn, error) {
+			if dials.Add(1) == 2 {
+				hung <- struct{}{}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return dial(ctx, token, protocol, target)
+		}
+	})
+	skew := skewableWallClock(client)
+	startTestClient(t, client)
+	<-s.registered
+	<-hung
+	time.Sleep(suspendCheckInterval) // the client has read the clocks once
+
+	skew.Store(int64(time.Hour))
+	select {
+	case <-s.registered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client stayed in the attempt it was suspended with")
 	}
 }
