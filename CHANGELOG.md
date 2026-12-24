@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Go: for 30 s after the host resumes from a suspend, a failed reconnect is retried within 500 ms and one attempt is bounded to 5 s, and an attempt the host was suspended with is ended at once. Before, only the first attempt was immediate and the backoff then doubled, so a laptop awake for a few seconds often slept again before it had connected. `Options.OnHostResumed` tells the executor about each resume.
 - Go: a `screen_live_result` line may carry `reason` (the host's code for a refusal, such as `screen_locked`, `display_asleep`, `screen_permission_denied`, `stale_generation`, `publish_failed`). `ScreenLivePipe.Call` then answers the refusal as a JSON-RPC error whose message is still `screen_host_rejected` and whose `data.reason` is that code, so the platform can tell the viewer why. A host that sends no reason is answered as before.
 - bma: the CLI's contract snapshot is beeos-managed-agents a597834f4, which declares BMA's own members of the official objects in its schemas; `bma sessions events send` gains `--input-controls` and `--scope`. The executor protocol is unchanged.
 
