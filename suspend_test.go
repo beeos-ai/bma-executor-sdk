@@ -21,14 +21,15 @@ import (
 type suspendServer struct {
 	closeFirst atomic.Bool
 	registered chan time.Time
+	frames     chan *frameLog
 }
 
 func startSuspendServer(t *testing.T) (*suspendServer, *httptest.Server) {
 	t.Helper()
-	s := &suspendServer{registered: make(chan time.Time, 8)}
+	s := &suspendServer{registered: make(chan time.Time, 8), frames: make(chan *frameLog, 8)}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/v1/environments/env_test/token":
+		case "/v1/environments/env_test/token", "/v1/machines/mch_test/token":
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(ExecutorTokenResponse{
 				ExecutorID: "exec_test", Token: "jwt_test", ExpiresIn: 300,
@@ -47,6 +48,7 @@ func startSuspendServer(t *testing.T) (*suspendServer, *httptest.Server) {
 			if err := registerSession(ctx, session, 60000); err != nil {
 				return
 			}
+			s.frames <- session.log
 			s.registered <- time.Now()
 			if s.closeFirst.CompareAndSwap(true, false) {
 				_ = ws.Close(websocket.StatusServiceRestart, "node replaced")
@@ -218,5 +220,187 @@ func TestClientEndsAHungAttemptWhenTheHostResumes(t *testing.T) {
 	case <-s.registered:
 	case <-time.After(3 * time.Second):
 		t.Fatal("client stayed in the attempt it was suspended with")
+	}
+}
+
+// A failed immediate dial must not turn a dark wake into a tight retry loop.
+func TestResumeRetryBudget(t *testing.T) {
+	_, server := startSuspendServer(t)
+	c := newTestClient(t, server.URL, func(o *Options) { o.Random = func() float64 { return 0 } })
+	c.resumedAt = time.Now()
+	elapsed := time.Duration(0)
+	for attempt := 1; attempt <= 6; attempt++ {
+		elapsed += c.reconnectDelay(attempt)
+	}
+	if elapsed < 30*time.Second {
+		t.Fatalf("seventh attempt after %v, want at least 30s", elapsed)
+	}
+}
+
+func TestResumeOfflineRecovery(t *testing.T) {
+	s, server := startSuspendServer(t)
+	var up atomic.Bool
+	var dials atomic.Int32
+	client := newTestClient(t, server.URL, func(o *Options) {
+		dial := WebSocketDialer(http.DefaultClient)
+		o.Dial = func(ctx context.Context, token ExecutorTokenResponse, protocol string, target ChannelTarget) (Conn, error) {
+			dials.Add(1)
+			return dial(ctx, token, protocol, target)
+		}
+	})
+	client.SetNetworkProbe(up.Load)
+	startTestClient(t, client)
+	<-s.registered
+	client.resumed(time.Minute)
+	for range 3 {
+		client.resumed(time.Minute)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if dials.Load() != 1 {
+		t.Fatal("offline wake dialed")
+	}
+	up.Store(true)
+	select {
+	case <-s.registered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("route recovered during backoff")
+	}
+	if dials.Load() != 2 {
+		t.Fatal("duplicate dials")
+	}
+}
+
+func TestDevicePermissionsUseSameConnection(t *testing.T) {
+	s, server := startSuspendServer(t)
+	c := newTestClient(t, server.URL, func(o *Options) {
+		o.EnvironmentID, o.MachineID = "", "mch_test"
+		o.Capabilities.ComputerUse = true
+		o.Capabilities.BrowserUse = true
+		o.Capabilities.Display = json.RawMessage(`{"screen_live":true}`)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	c.ServeAgent(nil, AgentCapability{})
+	if err := c.UpdateDevicePermissions(ctx, true, true); err == nil {
+		t.Fatal("missing handlers accepted")
+	}
+	handler := func(context.Context, ToolCallParams, func(string)) (ToolResultParams, error) {
+		return ToolResultParams{}, nil
+	}
+	for _, name := range []string{ToolNameComputerObserve, ToolNameComputerAction, ToolNameRead, ToolNameWrite} {
+		c.setToolHandler(name, handler)
+	}
+	if err := c.UpdateDevicePermissions(ctx, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if caps := c.registeredCapabilities(); caps.ComputerUse || caps.BrowserUse || caps.Files.Enabled || caps.RemoteBrain != nil {
+		t.Fatal("dormant tools advertised")
+	}
+	startTestClient(t, c)
+	<-s.registered
+	frames := <-s.frames
+	conn := c.currentConn()
+	for _, on := range []bool{true, false} {
+		if err := c.UpdateDevicePermissions(ctx, on, on); err != nil {
+			t.Fatal(err)
+		}
+		frame, err := frames.await(ctx, func(f rpcInbound) bool { return f.Method == MethodExecutorCapabilitiesUpdate })
+		if err != nil {
+			t.Fatal(err)
+		}
+		var update ExecutorCapabilitiesUpdateParams
+		if err := json.Unmarshal(frame.Params, &update); err != nil {
+			t.Fatal(err)
+		}
+		a := update.Capabilities
+		if a.ComputerUse != on || a.BrowserUse != on || a.Files.Enabled != on || (a.RemoteBrain != nil && a.RemoteBrain.Enabled) != on || a.Agent == nil || !a.Agent.Enabled || len(a.Display) == 0 || a.MaxControlFrameBytes == 0 || c.currentConn() != conn || c.registeredCapabilities().ComputerUse != on {
+			t.Fatalf("update lost state: %+v", a)
+		}
+	}
+}
+
+func TestResumePathNotificationExpeditesOnlyOneRetry(t *testing.T) {
+	for _, offline := range []bool{true, false} {
+		_, server := startSuspendServer(t)
+		c := newTestClient(t, server.URL, nil)
+		c.SetNetworkProbe(func() bool { return true })
+		c.resumedAt = time.Now()
+		c.networkDown = offline
+		fired := make(chan struct{}, 1)
+		c.reconnectTimer = time.AfterFunc(time.Minute, func() { fired <- struct{}{} })
+		c.NotifyNetworkChange()
+		select {
+		case <-fired:
+		case <-time.After(time.Second):
+			t.Fatal("path update did not wake existing timer")
+		}
+		c.reconnectTimer = time.AfterFunc(time.Minute, func() { fired <- struct{}{} })
+		for range 10 {
+			c.NotifyNetworkChange()
+		}
+		if !c.reconnectTimer.Stop() {
+			t.Fatal("duplicate path updates consumed the next delay")
+		}
+	}
+}
+
+func TestConnectionTimingAndLivePathChange(t *testing.T) {
+	s, server := startSuspendServer(t)
+	c := newTestClient(t, server.URL, nil)
+	c.SetNetworkProbe(func() bool { return true })
+	stages := make(chan string, 16)
+	c.SetConnectionTiming(func(stage string, elapsed time.Duration, err error) {
+		if err != nil || elapsed < 0 {
+			t.Errorf("unexpected timing %s %v %v", stage, elapsed, err)
+		}
+		stages <- stage
+	})
+	startTestClient(t, c)
+	<-s.registered
+	conn := c.currentConn()
+	for range 5 {
+		c.NotifyNetworkChange()
+	}
+	for _, stage := range []string{"token", "websocket", "register"} {
+		select {
+		case actual := <-stages:
+			if actual != stage {
+				t.Fatalf("got %q want %q", actual, stage)
+			}
+		default:
+			t.Fatalf("missing stage %q", stage)
+		}
+	}
+	if conn == nil || c.currentConn() != conn {
+		t.Fatal("path change disrupted healthy connection")
+	}
+}
+
+func TestResumeNetworkWait(t *testing.T) {
+	for _, notify := range []bool{true, false} {
+		s, server := startSuspendServer(t)
+		client := newTestClient(t, server.URL, nil)
+		client.SetNetworkProbe(func() bool { return true })
+		client.SetResumeNetworkWait(150*time.Millisecond, time.Second)
+		startTestClient(t, client)
+		<-s.registered
+		start := time.Now()
+		client.resumed(time.Minute)
+		if notify {
+			client.NotifyNetworkChange()
+			client.NotifyNetworkChange()
+		}
+		select {
+		case at := <-s.registered:
+			elapsed := at.Sub(start)
+			if notify && (elapsed < 150*time.Millisecond || elapsed >= time.Second) {
+				t.Fatalf("path update registered after %v", elapsed)
+			}
+			if !notify && elapsed < time.Second {
+				t.Fatalf("fallback registered early after %v", elapsed)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("resume waited indefinitely")
+		}
 	}
 }
