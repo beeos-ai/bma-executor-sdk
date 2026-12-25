@@ -375,3 +375,32 @@ func TestConnectionTimingAndLivePathChange(t *testing.T) {
 		t.Fatal("path change disrupted healthy connection")
 	}
 }
+
+func TestResumeNetworkWait(t *testing.T) {
+	for _, notify := range []bool{true, false} {
+		s, server := startSuspendServer(t)
+		client := newTestClient(t, server.URL, nil)
+		client.SetNetworkProbe(func() bool { return true })
+		client.SetResumeNetworkWait(150*time.Millisecond, time.Second)
+		startTestClient(t, client)
+		<-s.registered
+		start := time.Now()
+		client.resumed(time.Minute)
+		if notify {
+			client.NotifyNetworkChange()
+			client.NotifyNetworkChange()
+		}
+		select {
+		case at := <-s.registered:
+			elapsed := at.Sub(start)
+			if notify && (elapsed < 150*time.Millisecond || elapsed >= time.Second) {
+				t.Fatalf("path update registered after %v", elapsed)
+			}
+			if !notify && elapsed < time.Second {
+				t.Fatalf("fallback registered early after %v", elapsed)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("resume waited indefinitely")
+		}
+	}
+}

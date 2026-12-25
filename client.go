@@ -325,15 +325,16 @@ type Client struct {
 	reconnectAttempts int
 	// reconnectTimer is the pending reconnect; reconnectNow makes the next
 	// one start without a backoff (the host just resumed).
-	reconnectTimer    *time.Timer
-	reconnectNow      bool
-	networkDown       bool
-	pathExpedited     bool
-	timing            func(string, time.Duration, error)
-	capabilitiesMu    sync.Mutex
-	permissions       *devicePermissions
-	networkAvailable  func() bool
-	retryAfterAttempt error
+	reconnectTimer                *time.Timer
+	reconnectNow                  bool
+	networkDown                   bool
+	pathExpedited                 bool
+	resumeMinimum, resumeFallback time.Duration
+	timing                        func(string, time.Duration, error)
+	capabilitiesMu                sync.Mutex
+	permissions                   *devicePermissions
+	networkAvailable              func() bool
+	retryAfterAttempt             error
 	// resumedAt is when the host last resumed; cancelAttempt ends the
 	// reconnect attempt in progress (nil when there is none).
 	resumedAt     time.Time
@@ -1980,7 +1981,7 @@ func (c *Client) scheduleReconnect(cause error) {
 	c.reconnectAttempts++
 	c.networkDown = offline
 	if c.reconnectNow {
-		c.reconnectNow, delay = false, 0
+		c.reconnectNow, delay = false, c.resumeWait(c.resumeFallback)
 	}
 	if offline {
 		delay = resumeWindow
@@ -2024,6 +2025,26 @@ func (c *Client) SetNetworkProbe(probe func() bool) {
 	}
 }
 
+// SetResumeNetworkWait lets a host with a native network monitor wait for
+// routing to settle after sleep. An available path update can shorten the
+// fallback to the minimum. Both durations run from resume, before dialing.
+// Configure before Start. The default is to dial immediately.
+func (c *Client) SetResumeNetworkWait(minimum, fallback time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.registerResult == nil && c.conn == nil && c.state != ConnectionStateConnecting && minimum >= 0 && fallback >= minimum {
+		c.resumeMinimum, c.resumeFallback = minimum, fallback
+	}
+}
+
+// Caller holds c.mu. Late path updates must not add another wait.
+func (c *Client) resumeWait(wait time.Duration) time.Duration {
+	if wait == 0 || c.resumedAt.IsZero() {
+		return 0
+	}
+	return max(0, wait-time.Since(c.resumedAt))
+}
+
 // NotifyNetworkChange rechecks a native path change during backoff. It never
 // interrupts a live connection or starts a parallel dial.
 func (c *Client) NotifyNetworkChange() { c.checkNetwork(true) }
@@ -2053,12 +2074,12 @@ func (c *Client) checkNetwork(changed bool) {
 			timer.Reset(resumeWindow)
 		} else {
 			c.pathExpedited = true
-			timer.Reset(0)
+			timer.Reset(c.resumeWait(c.resumeMinimum))
 		}
 	}
 }
 
-// resumed reconnects at once after a suspend: the registered connection is
+// resumed schedules recovery after a suspend: the registered connection is
 // dropped as dead (the platform has long since stopped hearing from it) and
 // the reconnect starts without a backoff. A reconnect attempt the host was
 // suspended with is ended too: it waits on a connection that is dead.
@@ -2093,7 +2114,7 @@ func (c *Client) resumed(suspended time.Duration) {
 	case conn == nil && timer != nil && expedite:
 		c.mu.Lock()
 		if timer == c.reconnectTimer && timer.Stop() {
-			timer.Reset(0)
+			timer.Reset(c.resumeWait(c.resumeFallback))
 		}
 		c.mu.Unlock()
 	}
