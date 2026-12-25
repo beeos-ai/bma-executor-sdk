@@ -220,3 +220,50 @@ func TestClientEndsAHungAttemptWhenTheHostResumes(t *testing.T) {
 		t.Fatal("client stayed in the attempt it was suspended with")
 	}
 }
+
+// A failed immediate dial must not turn a dark wake into a tight retry loop.
+func TestResumeRetryBudget(t *testing.T) {
+	_, server := startSuspendServer(t)
+	c := newTestClient(t, server.URL, func(o *Options) { o.Random = func() float64 { return 0 } })
+	c.resumedAt = time.Now()
+	elapsed := time.Duration(0)
+	for attempt := 1; attempt <= 6; attempt++ {
+		elapsed += c.reconnectDelay(attempt)
+	}
+	if elapsed < 30*time.Second {
+		t.Fatalf("seventh attempt after %v, want at least 30s", elapsed)
+	}
+}
+
+func TestResumeOfflineRecovery(t *testing.T) {
+	s, server := startSuspendServer(t)
+	var up atomic.Bool
+	var dials atomic.Int32
+	client := newTestClient(t, server.URL, func(o *Options) {
+		dial := WebSocketDialer(http.DefaultClient)
+		o.Dial = func(ctx context.Context, token ExecutorTokenResponse, protocol string, target ChannelTarget) (Conn, error) {
+			dials.Add(1)
+			return dial(ctx, token, protocol, target)
+		}
+	})
+	client.SetNetworkProbe(up.Load)
+	startTestClient(t, client)
+	<-s.registered
+	client.resumed(time.Minute)
+	for range 3 {
+		client.resumed(time.Minute)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if dials.Load() != 1 {
+		t.Fatal("offline wake dialed")
+	}
+	up.Store(true)
+	select {
+	case <-s.registered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("route recovered during backoff")
+	}
+	if dials.Load() != 2 {
+		t.Fatal("duplicate dials")
+	}
+}

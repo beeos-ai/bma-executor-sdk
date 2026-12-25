@@ -63,12 +63,9 @@ const (
 	// for a suspend, well above any clock adjustment.
 	suspendCheckInterval = 500 * time.Millisecond
 	minSuspend           = 2 * time.Second
-	// A laptop woken only briefly (a macOS dark wake lasts seconds) can sleep
-	// again before a doubling backoff finds the network back. For
-	// resumeWindow after a resume, reconnects therefore wait at most
-	// resumeRetryMax and one attempt takes at most resumeAttemptTimeout.
+	// Bound each post-resume attempt, but back off when the host has no route.
 	resumeWindow         = 30 * time.Second
-	resumeRetryMax       = 500 * time.Millisecond
+	resumeRetryMax       = 15 * time.Second
 	resumeAttemptTimeout = 5 * time.Second
 
 	// Artifact upload (v1.1 §6.5).
@@ -326,8 +323,11 @@ type Client struct {
 	reconnectAttempts int
 	// reconnectTimer is the pending reconnect; reconnectNow makes the next
 	// one start without a backoff (the host just resumed).
-	reconnectTimer *time.Timer
-	reconnectNow   bool
+	reconnectTimer    *time.Timer
+	reconnectNow      bool
+	networkDown       bool
+	networkAvailable  func() bool
+	retryAfterAttempt error
 	// resumedAt is when the host last resumed; cancelAttempt ends the
 	// reconnect attempt in progress (nil when there is none).
 	resumedAt     time.Time
@@ -552,6 +552,10 @@ func (c *Client) finish(err error, code int, reason string) {
 		return
 	}
 	c.stopped = true
+	if c.reconnectTimer != nil {
+		c.reconnectTimer.Stop()
+		c.reconnectTimer = nil
+	}
 	c.err = err
 	conn := c.conn
 	c.conn = nil
@@ -1028,6 +1032,7 @@ func (c *Client) connect(ctx context.Context, token ExecutorTokenResponse) error
 		c.disconnectedAt = time.Time{}
 		c.state = ConnectionStateReady
 		c.reconnectAttempts = 0
+		c.resumedAt = time.Time{}
 		time.AfterFunc(interval, func() { c.markStable(conn) })
 	}
 	close(c.registered)
@@ -1834,6 +1839,17 @@ func (c *Client) scheduleReconnect(cause error) {
 		c.mu.Unlock()
 		return
 	}
+	// The read loop can report a lost registration while the same dial
+	// is still unwinding. Its completion owns the next timer in that case.
+	if c.cancelAttempt != nil {
+		c.retryAfterAttempt = cause
+		c.mu.Unlock()
+		return
+	}
+	if c.reconnectTimer != nil || c.conn != nil {
+		c.mu.Unlock()
+		return
+	}
 	if c.options.MaxReconnectAttempts > 0 && c.reconnectAttempts >= c.options.MaxReconnectAttempts {
 		c.mu.Unlock()
 		err := fmt.Errorf("%w: %w", ErrReconnectExhausted, cause)
@@ -1842,7 +1858,6 @@ func (c *Client) scheduleReconnect(cause error) {
 		return
 	}
 	attempt := c.reconnectAttempts
-	c.reconnectAttempts++
 	var lost []string
 	var hooks []func([]string)
 	// v1.1 §3.9: once the harness lease has certainly expired the sessions
@@ -1860,11 +1875,21 @@ func (c *Client) scheduleReconnect(cause error) {
 	}
 
 	delay := c.reconnectDelay(attempt)
+	offline := c.networkAvailable != nil && !c.networkAvailable()
 	c.mu.Lock()
+	if c.stopped || c.reconnectTimer != nil || c.conn != nil || c.cancelAttempt != nil {
+		c.mu.Unlock()
+		return
+	}
+	c.reconnectAttempts++
+	c.networkDown = offline
 	if c.reconnectNow {
 		c.reconnectNow, delay = false, 0
 	}
-	c.reconnectTimer = time.AfterFunc(delay, func() { c.reconnect() })
+	if offline {
+		delay = resumeWindow
+	}
+	c.reconnectTimer = time.AfterFunc(delay, c.reconnect)
 	c.mu.Unlock()
 	c.log(LogInfo, fmt.Sprintf("reconnecting executor channel in %s", delay), nil)
 }
@@ -1886,8 +1911,44 @@ func (c *Client) suspendLoop() {
 		wall, mono := c.wallNow(), time.Now()
 		if suspended := wall.Sub(lastWall) - mono.Sub(lastMono); suspended >= minSuspend {
 			c.resumed(suspended)
+		} else if c.networkAvailable != nil {
+			c.checkNetwork()
 		}
 		lastWall, lastMono = wall, mono
+	}
+}
+
+// SetNetworkProbe supplies an optional local connectivity hint before Start.
+// Return true if uncertain. A false result delays retries, never the initial Start.
+func (c *Client) SetNetworkProbe(probe func() bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.registerResult == nil && c.conn == nil && c.state != ConnectionStateConnecting {
+		c.networkAvailable = probe
+	}
+}
+
+// Poll only during backoff. Moving the existing timer avoids parallel dials.
+func (c *Client) checkNetwork() {
+	c.mu.Lock()
+	timer := c.reconnectTimer
+	c.mu.Unlock()
+	if timer == nil {
+		return
+	}
+	down := !c.networkAvailable()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stopped || c.reconnectTimer != timer || down == c.networkDown {
+		return
+	}
+	c.networkDown = down
+	if timer.Stop() {
+		if down {
+			timer.Reset(resumeWindow)
+		} else {
+			timer.Reset(0)
+		}
 	}
 }
 
@@ -1901,16 +1962,20 @@ func (c *Client) resumed(suspended time.Duration) {
 		c.mu.Unlock()
 		return
 	}
-	c.reconnectAttempts = 0
-	c.resumedAt = time.Now()
+	// A second maintenance wake must not reset the failure budget.
+	first := c.resumedAt.IsZero() || c.reconnectAttempts == 0
+	if first {
+		c.resumedAt = time.Now()
+	}
 	conn, state, timer, cancelAttempt := c.conn, c.state, c.reconnectTimer, c.cancelAttempt
 	registered := conn != nil && (state == ConnectionStateReady || state == ConnectionStateDraining)
-	c.reconnectNow = registered || cancelAttempt != nil
+	c.reconnectNow = registered || (first && cancelAttempt != nil)
+	expedite := first && !c.networkDown
 	c.mu.Unlock()
 	if c.options.OnHostResumed != nil {
 		c.options.OnHostResumed()
 	}
-	c.log(LogInfo, fmt.Sprintf("host resumed after about %s suspended; reconnecting now", suspended.Round(time.Second)), nil)
+	c.log(LogInfo, fmt.Sprintf("host resumed after about %s suspended; checking connection", suspended.Round(time.Second)), nil)
 	switch {
 	case registered:
 		// Close can wait seconds for the close handshake of a dead
@@ -1919,13 +1984,18 @@ func (c *Client) resumed(suspended time.Duration) {
 		c.disconnected(conn, errResumedFromSuspend)
 	case cancelAttempt != nil:
 		cancelAttempt()
-	case conn == nil && timer != nil && timer.Stop():
-		go c.reconnect()
+	case conn == nil && timer != nil && expedite:
+		c.mu.Lock()
+		if timer == c.reconnectTimer && timer.Stop() {
+			timer.Reset(0)
+		}
+		c.mu.Unlock()
 	}
 }
 
 // reconnectDelay is the exponential backoff for attempt, capped at
-// ReconnectMaxDelay (resumeRetryMax just after a resume), with 50–100% jitter.
+// ReconnectMaxDelay. Positive jitter after a resume preserves the minimum
+// spacing, even when a failed dial returns immediately.
 func (c *Client) reconnectDelay(attempt int) time.Duration {
 	shift := attempt
 	if shift > 6 {
@@ -1936,7 +2006,8 @@ func (c *Client) reconnectDelay(attempt int) time.Duration {
 		delay = float64(c.options.ReconnectMaxDelay)
 	}
 	if c.justResumed() {
-		delay = min(delay, float64(resumeRetryMax))
+		base := 500 * time.Millisecond << max(0, shift-1)
+		return min(time.Duration(float64(base)*(1+c.options.Random()*0.2)), resumeRetryMax, c.options.ReconnectMaxDelay)
 	}
 	return time.Duration(delay * (0.5 + c.options.Random()*0.5))
 }
@@ -1957,7 +2028,8 @@ func (c *Client) reconnect() {
 		attemptCtx = bounded
 	}
 	c.mu.Lock()
-	stopped := c.stopped
+	c.reconnectTimer = nil
+	stopped := c.stopped || c.conn != nil || c.cancelAttempt != nil
 	if !stopped {
 		c.cancelAttempt = cancelAttempt
 	}
@@ -1968,6 +2040,10 @@ func (c *Client) reconnect() {
 	err := c.attemptReconnect(attemptCtx)
 	c.mu.Lock()
 	c.cancelAttempt = nil
+	if err == nil {
+		err = c.retryAfterAttempt
+	}
+	c.retryAfterAttempt = nil
 	c.mu.Unlock()
 	if err != nil {
 		c.scheduleReconnect(err)

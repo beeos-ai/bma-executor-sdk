@@ -182,6 +182,8 @@ Executor types follow one mapping: required members are values, optional members
 
 ### Lifecycle, cancellation, and results
 
+The first wake interrupts a stale connection or retry. During the first 30 seconds, failed attempts wait 0.5, 1, 2, 4, 8 and up to 15 seconds with jitter (subject to the configured maximum). Another wake during the same outage does not refill the retry budget. Before Start, a host can supply a local connectivity hint with `client.SetNetworkProbe`. While offline the client checks for recovery every 500 ms during backoff, with a 30-second fallback dial. Run `go test -run 'Resume|Reconnect'` to check recovery, retry spacing and cancellation.
+
 - `tool.cancel` from the harness cancels the `context.Context` passed to the tool handler. The client responds `{"canceled":true}` and reports the result with `outcome: "canceled"`; handlers must stop their process group when the context is done.
 - A repeated `tool.call` with the same `tool_call_id` is acknowledged but not executed twice.
 - Call `SessionReady` after workspace and MCP setup, and `SessionEnded` after every child process and MCP server has stopped. The SDK does not infer these transitions because only the adapter knows when setup and cleanup finished.
