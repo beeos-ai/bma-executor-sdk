@@ -318,3 +318,60 @@ func TestDevicePermissionsUseSameConnection(t *testing.T) {
 		}
 	}
 }
+
+func TestResumePathNotificationExpeditesOnlyOneRetry(t *testing.T) {
+	for _, offline := range []bool{true, false} {
+		_, server := startSuspendServer(t)
+		c := newTestClient(t, server.URL, nil)
+		c.SetNetworkProbe(func() bool { return true })
+		c.resumedAt = time.Now()
+		c.networkDown = offline
+		fired := make(chan struct{}, 1)
+		c.reconnectTimer = time.AfterFunc(time.Minute, func() { fired <- struct{}{} })
+		c.NotifyNetworkChange()
+		select {
+		case <-fired:
+		case <-time.After(time.Second):
+			t.Fatal("path update did not wake existing timer")
+		}
+		c.reconnectTimer = time.AfterFunc(time.Minute, func() { fired <- struct{}{} })
+		for range 10 {
+			c.NotifyNetworkChange()
+		}
+		if !c.reconnectTimer.Stop() {
+			t.Fatal("duplicate path updates consumed the next delay")
+		}
+	}
+}
+
+func TestConnectionTimingAndLivePathChange(t *testing.T) {
+	s, server := startSuspendServer(t)
+	c := newTestClient(t, server.URL, nil)
+	c.SetNetworkProbe(func() bool { return true })
+	stages := make(chan string, 16)
+	c.SetConnectionTiming(func(stage string, elapsed time.Duration, err error) {
+		if err != nil || elapsed < 0 {
+			t.Errorf("unexpected timing %s %v %v", stage, elapsed, err)
+		}
+		stages <- stage
+	})
+	startTestClient(t, c)
+	<-s.registered
+	conn := c.currentConn()
+	for range 5 {
+		c.NotifyNetworkChange()
+	}
+	for _, stage := range []string{"token", "websocket", "register"} {
+		select {
+		case actual := <-stages:
+			if actual != stage {
+				t.Fatalf("got %q want %q", actual, stage)
+			}
+		default:
+			t.Fatalf("missing stage %q", stage)
+		}
+	}
+	if conn == nil || c.currentConn() != conn {
+		t.Fatal("path change disrupted healthy connection")
+	}
+}

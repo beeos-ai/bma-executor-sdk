@@ -328,6 +328,8 @@ type Client struct {
 	reconnectTimer    *time.Timer
 	reconnectNow      bool
 	networkDown       bool
+	pathExpedited     bool
+	timing            func(string, time.Duration, error)
 	capabilitiesMu    sync.Mutex
 	permissions       *devicePermissions
 	networkAvailable  func() bool
@@ -1002,7 +1004,25 @@ func tokenPath(environmentID, machineID string) string {
 	}
 }
 
-func (c *Client) fetchToken(ctx context.Context) (ExecutorTokenResponse, error) {
+// SetConnectionTiming installs a diagnostic callback before Start. Stage names
+// are fixed. Errors can contain sensitive information and must not be logged raw.
+func (c *Client) SetConnectionTiming(report func(string, time.Duration, error)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.registerResult == nil && c.conn == nil && c.state != ConnectionStateConnecting {
+		c.timing = report
+	}
+}
+
+func (c *Client) reportTime(stage string, start time.Time, err error) {
+	if c.timing != nil {
+		c.timing(stage, time.Since(start), err)
+	}
+}
+
+func (c *Client) fetchToken(ctx context.Context) (result ExecutorTokenResponse, failure error) {
+	start := time.Now()
+	defer func() { c.reportTime("token", start, failure) }()
 	if c.options.TokenSource != nil {
 		token, err := c.options.TokenSource(ctx)
 		if err == nil && token.WSURL == "" {
@@ -1051,7 +1071,9 @@ func (c *Client) connect(ctx context.Context, token ExecutorTokenResponse) error
 		token.WSURL = c.options.WSURL
 	}
 	c.setState(ConnectionStateConnecting)
+	start := time.Now()
 	transport, err := c.options.Dial(ctx, token, c.options.Protocol, ChannelTarget{Channel: ChannelControl})
+	c.reportTime("websocket", start, err)
 	if err != nil {
 		return err
 	}
@@ -1075,7 +1097,10 @@ func (c *Client) connect(ctx context.Context, token ExecutorTokenResponse) error
 		Resume:        c.resumeState(),
 	}
 	var result ExecutorRegisterResult
-	if err := c.callInto(ctx, MethodExecutorRegister, params, &result); err != nil {
+	start = time.Now()
+	err = c.callInto(ctx, MethodExecutorRegister, params, &result)
+	c.reportTime("register", start, err)
+	if err != nil {
 		c.dropConnection(conn)
 		return err
 	}
@@ -1103,6 +1128,7 @@ func (c *Client) connect(ctx context.Context, token ExecutorTokenResponse) error
 		c.state = ConnectionStateReady
 		c.reconnectAttempts = 0
 		c.resumedAt = time.Time{}
+		c.pathExpedited = false
 		time.AfterFunc(interval, func() { c.markStable(conn) })
 	}
 	close(c.registered)
@@ -1982,7 +2008,7 @@ func (c *Client) suspendLoop() {
 		if suspended := wall.Sub(lastWall) - mono.Sub(lastMono); suspended >= minSuspend {
 			c.resumed(suspended)
 		} else if c.networkAvailable != nil {
-			c.checkNetwork()
+			c.checkNetwork(false)
 		}
 		lastWall, lastMono = wall, mono
 	}
@@ -1998,18 +2024,27 @@ func (c *Client) SetNetworkProbe(probe func() bool) {
 	}
 }
 
-// Poll only during backoff. Moving the existing timer avoids parallel dials.
-func (c *Client) checkNetwork() {
+// NotifyNetworkChange rechecks a native path change during backoff. It never
+// interrupts a live connection or starts a parallel dial.
+func (c *Client) NotifyNetworkChange() { c.checkNetwork(true) }
+
+// Moving the existing timer avoids parallel dials.
+func (c *Client) checkNetwork(changed bool) {
 	c.mu.Lock()
-	timer := c.reconnectTimer
+	timer, probe := c.reconnectTimer, c.networkAvailable
 	c.mu.Unlock()
-	if timer == nil {
+	if timer == nil || probe == nil {
 		return
 	}
-	down := !c.networkAvailable()
+	down := !probe()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stopped || c.reconnectTimer != timer || down == c.networkDown {
+	if c.stopped || c.reconnectTimer != timer {
+		return
+	}
+	// A tunnel can stay satisfied as the underlying route recovers. Honor
+	// one such update per resume, without refilling the retry budget.
+	if down == c.networkDown && (!changed || down || c.pathExpedited || c.resumedAt.IsZero() || time.Since(c.resumedAt) >= resumeWindow) {
 		return
 	}
 	c.networkDown = down
@@ -2017,6 +2052,7 @@ func (c *Client) checkNetwork() {
 		if down {
 			timer.Reset(resumeWindow)
 		} else {
+			c.pathExpedited = true
 			timer.Reset(0)
 		}
 	}
