@@ -184,6 +184,8 @@ Executor types follow one mapping: required members are values, optional members
 
 The first wake interrupts a stale connection or retry. During the first 30 seconds, failed attempts wait 0.5, 1, 2, 4, 8 and up to 15 seconds with jitter (subject to the configured maximum). Another wake during the same outage does not refill the retry budget. Before Start, a host can supply a local connectivity hint with `client.SetNetworkProbe`. While offline the client checks for recovery every 500 ms during backoff, with a 30-second fallback dial. Run `go test -run 'Resume|Reconnect'` to check recovery, retry spacing and cancellation.
 
+Use `client.UpdateDevicePermissions(ctx, computer, files)` to set both grants before Start or publish a complete capabilities snapshot on a ready channel. The file grant includes remote brain access and requires a machine identity and file handlers. Enforce consent in every handler. The notification has no server acknowledgement. After a write failure retry on a ready connection. Test with `go test -race -run DevicePermissions .`.
+
 - `tool.cancel` from the harness cancels the `context.Context` passed to the tool handler. The client responds `{"canceled":true}` and reports the result with `outcome: "canceled"`; handlers must stop their process group when the context is done.
 - A repeated `tool.call` with the same `tool_call_id` is acknowledged but not executed twice.
 - Call `SessionReady` after workspace and MCP setup, and `SessionEnded` after every child process and MCP server has stopped. The SDK does not infer these transitions because only the adapter knows when setup and cleanup finished.

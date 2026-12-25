@@ -293,6 +293,8 @@ func RequestID(ctx context.Context) string {
 	return id
 }
 
+type devicePermissions struct{ computer, files bool }
+
 // Client is an outbound executor client.
 type Client struct {
 	// Tools has one typed slot per built-in tool: Tools.Bash.Handle(...).
@@ -326,6 +328,8 @@ type Client struct {
 	reconnectTimer    *time.Timer
 	reconnectNow      bool
 	networkDown       bool
+	capabilitiesMu    sync.Mutex
+	permissions       *devicePermissions
 	networkAvailable  func() bool
 	retryAfterAttempt error
 	// resumedAt is when the host last resumed; cancelAttempt ends the
@@ -614,6 +618,8 @@ func (c *Client) ActiveSessions() []string {
 // setToolHandler registers a tool handler; on a registered connection the
 // changed capabilities are announced with executor.capabilities.update.
 func (c *Client) setToolHandler(name string, handler toolHandler) {
+	c.capabilitiesMu.Lock()
+	defer c.capabilitiesMu.Unlock()
 	c.mu.Lock()
 	c.toolHandlers[name] = handler
 	registered := c.state == ConnectionStateReady || c.state == ConnectionStateDraining
@@ -637,6 +643,10 @@ func (c *Client) setToolHandler(name string, handler toolHandler) {
 func (c *Client) registeredCapabilities() Capabilities {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.capabilitiesLocked()
+}
+
+func (c *Client) capabilitiesLocked() Capabilities {
 	has := func(names ...string) bool {
 		for _, name := range names {
 			if c.toolHandlers[name] != nil {
@@ -655,6 +665,18 @@ func (c *Client) registeredCapabilities() Capabilities {
 	if capabilities.Files != nil {
 		files = *capabilities.Files
 	}
+	if c.agent != nil {
+		capabilities.Agent = &c.agent.capability
+	}
+	if p := c.permissions; p != nil {
+		capabilities.ComputerUse = capabilities.ComputerUse && p.computer
+		capabilities.BrowserUse = capabilities.BrowserUse && capabilities.ComputerUse
+		files.Enabled = p.files
+		capabilities.RemoteBrain = nil
+		if p.files {
+			capabilities.RemoteBrain = &RemoteBrainCapability{Enabled: true}
+		}
+	}
 	files.Enabled = files.Enabled && has(ToolNameRead, ToolNameWrite, ToolNameEdit, ToolNameGlob, ToolNameGrep, ToolNameListFiles)
 	capabilities.Shell, capabilities.Files = &shell, &files
 	capabilities.ComputerUse = capabilities.ComputerUse && has(ToolNameComputerObserve) && has(ToolNameComputerAction)
@@ -663,6 +685,57 @@ func (c *Client) registeredCapabilities() Capabilities {
 	capabilities.ComputerWindowExport = capabilities.ComputerWindowExport && supportsWindowExport(capabilities)
 	capabilities.MaxControlFrameBytes = maxFrameBytes
 	return capabilities
+}
+
+// UpdateDevicePermissions publishes a complete replacement on the current
+// connection. Call before Start to configure the first registration. The host
+// must enforce consent locally even when the platform has not received it.
+func (c *Client) UpdateDevicePermissions(ctx context.Context, computer, files bool) error {
+	c.capabilitiesMu.Lock()
+	defer c.capabilitiesMu.Unlock()
+	c.mu.Lock()
+	if c.stopped {
+		c.mu.Unlock()
+		return ErrClientStopped
+	}
+	conn := c.conn
+	initial := c.registerResult == nil && conn == nil && c.state != ConnectionStateConnecting
+	if !initial && (conn == nil || c.state != ConnectionStateReady) {
+		c.mu.Unlock()
+		return ErrNotConnected
+	}
+	prev := c.permissions
+	next := &devicePermissions{computer, files}
+	c.permissions = next
+	caps := c.capabilitiesLocked()
+	if (files && (c.options.MachineID == "" || !caps.Files.Enabled)) || (computer && !caps.ComputerUse) {
+		c.permissions = prev
+		c.mu.Unlock()
+		return errors.New("bmaexecutor: device permission requires a configured handler and scope")
+	}
+	if !initial {
+		c.permissions = prev
+	}
+	c.mu.Unlock()
+	if initial {
+		return nil
+	}
+	payload, err := json.Marshal(rpcNotificationEnvelope{JSONRPC: "2.0", Method: MethodExecutorCapabilitiesUpdate, Params: ExecutorCapabilitiesUpdateParams{Capabilities: caps}})
+	if err != nil {
+		return err
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, c.options.RequestTimeout)
+	defer cancel()
+	if err = conn.write(writeCtx, payload); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.conn != conn {
+		return ErrNotConnected
+	}
+	c.permissions = next
+	return nil
 }
 
 // OnToolCallAccept registers a check run before a tool.call is acknowledged.
@@ -1000,9 +1073,6 @@ func (c *Client) connect(ctx context.Context, token ExecutorTokenResponse) error
 		Executor:      c.options.Executor,
 		Capabilities:  c.registeredCapabilities(),
 		Resume:        c.resumeState(),
-	}
-	if c.agent != nil {
-		params.Capabilities.Agent = &c.agent.capability
 	}
 	var result ExecutorRegisterResult
 	if err := c.callInto(ctx, MethodExecutorRegister, params, &result); err != nil {

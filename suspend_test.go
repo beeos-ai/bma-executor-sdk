@@ -21,14 +21,15 @@ import (
 type suspendServer struct {
 	closeFirst atomic.Bool
 	registered chan time.Time
+	frames     chan *frameLog
 }
 
 func startSuspendServer(t *testing.T) (*suspendServer, *httptest.Server) {
 	t.Helper()
-	s := &suspendServer{registered: make(chan time.Time, 8)}
+	s := &suspendServer{registered: make(chan time.Time, 8), frames: make(chan *frameLog, 8)}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/v1/environments/env_test/token":
+		case "/v1/environments/env_test/token", "/v1/machines/mch_test/token":
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(ExecutorTokenResponse{
 				ExecutorID: "exec_test", Token: "jwt_test", ExpiresIn: 300,
@@ -47,6 +48,7 @@ func startSuspendServer(t *testing.T) (*suspendServer, *httptest.Server) {
 			if err := registerSession(ctx, session, 60000); err != nil {
 				return
 			}
+			s.frames <- session.log
 			s.registered <- time.Now()
 			if s.closeFirst.CompareAndSwap(true, false) {
 				_ = ws.Close(websocket.StatusServiceRestart, "node replaced")
@@ -265,5 +267,54 @@ func TestResumeOfflineRecovery(t *testing.T) {
 	}
 	if dials.Load() != 2 {
 		t.Fatal("duplicate dials")
+	}
+}
+
+func TestDevicePermissionsUseSameConnection(t *testing.T) {
+	s, server := startSuspendServer(t)
+	c := newTestClient(t, server.URL, func(o *Options) {
+		o.EnvironmentID, o.MachineID = "", "mch_test"
+		o.Capabilities.ComputerUse = true
+		o.Capabilities.BrowserUse = true
+		o.Capabilities.Display = json.RawMessage(`{"screen_live":true}`)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	c.ServeAgent(nil, AgentCapability{})
+	if err := c.UpdateDevicePermissions(ctx, true, true); err == nil {
+		t.Fatal("missing handlers accepted")
+	}
+	handler := func(context.Context, ToolCallParams, func(string)) (ToolResultParams, error) {
+		return ToolResultParams{}, nil
+	}
+	for _, name := range []string{ToolNameComputerObserve, ToolNameComputerAction, ToolNameRead, ToolNameWrite} {
+		c.setToolHandler(name, handler)
+	}
+	if err := c.UpdateDevicePermissions(ctx, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if caps := c.registeredCapabilities(); caps.ComputerUse || caps.BrowserUse || caps.Files.Enabled || caps.RemoteBrain != nil {
+		t.Fatal("dormant tools advertised")
+	}
+	startTestClient(t, c)
+	<-s.registered
+	frames := <-s.frames
+	conn := c.currentConn()
+	for _, on := range []bool{true, false} {
+		if err := c.UpdateDevicePermissions(ctx, on, on); err != nil {
+			t.Fatal(err)
+		}
+		frame, err := frames.await(ctx, func(f rpcInbound) bool { return f.Method == MethodExecutorCapabilitiesUpdate })
+		if err != nil {
+			t.Fatal(err)
+		}
+		var update ExecutorCapabilitiesUpdateParams
+		if err := json.Unmarshal(frame.Params, &update); err != nil {
+			t.Fatal(err)
+		}
+		a := update.Capabilities
+		if a.ComputerUse != on || a.BrowserUse != on || a.Files.Enabled != on || (a.RemoteBrain != nil && a.RemoteBrain.Enabled) != on || a.Agent == nil || !a.Agent.Enabled || len(a.Display) == 0 || a.MaxControlFrameBytes == 0 || c.currentConn() != conn || c.registeredCapabilities().ComputerUse != on {
+			t.Fatalf("update lost state: %+v", a)
+		}
 	}
 }
